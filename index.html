@@ -294,20 +294,31 @@ const LAYOUTS = [
   {
     title: 'Вариант 2',
     items: [
-      // стол у окна, кровать изголовьем к правой стене, проход вдоль левой стены.
-      // зоны разделены не ширмой, а расстановкой и двумя коврами
-      { ref: 'rug160x230', x: 1.45, z: 5.55, rotation: Math.PI / 2 },   // 2.3 поперёк комнаты
-      { ref: 'desk',       x: 1.55, z: 5.90, rotation: 0 },
-      { ref: 'chair',      x: 1.55, z: 5.15, rotation: 0 },
-      { ref: 'nightstand', x: 2.91, z: 4.65, rotation: -Math.PI / 2 },
+      /* Комната узкая и длинная, свет только в торце. Перегородка поперёк отрезала бы
+         свет и съела бы метр пола, поэтому зоны разделены не ширмой, а порядком вещей:
+         хранение собрано у входа, спальное место поперёк в середине, стеллаж работает
+         экраном между кроватью и рабочим местом. */
+
+      // рабочее место у окна: стол торцом к окну, свет слева, батарея открыта
+      { ref: 'rug170x240', x: 1.40, z: 5.50, rotation: Math.PI / 2 },
+      { ref: 'desk',       x: 0.50, z: 5.55, rotation: Math.PI / 2 },
+      { ref: 'chair',      x: 1.25, z: 5.55, rotation: -Math.PI / 2 },
+      { ref: 'guitar',     x: 2.56, z: 5.90, rotation: -Math.PI / 2 },   // под кондиционером
+
+      // стеллаж поперёк — единственная высокая вещь на границе зон
+      { ref: 'shelving',   x: 0.425, z: 4.335, rotation: 0 },
+
+      // спальное место поперёк комнаты, изголовьем к правой стене
       { ref: 'rug240x340', x: 1.50, z: 2.70, rotation: 0 },
-      { ref: 'bed',        x: 2.11, z: 3.60, rotation: -Math.PI / 2 },
-      { ref: 'dresser',  x: 0.26, z: 1.50, rotation: Math.PI / 2 },
-      { ref: 'shelving', x: 0.14, z: 0.50, rotation: Math.PI / 2 },
-      { ref: 'bike',     x: 1.00, z: 0.22, rotation: Math.PI / 2 },
-      { ref: 'guitar',   x: 0.30, z: 2.60, rotation: Math.PI / 2 },
-      { ref: 'rack',     x: 2.89, z: 1.80, rotation: -Math.PI / 2 },
-      { ref: 'tv',       x: 0.00, z: 3.60, rotation: Math.PI / 2 }    // напротив кровати
+      { ref: 'bed',        x: 2.11, z: 3.20, rotation: -Math.PI / 2 },
+      { ref: 'nightstand', x: 2.91, z: 4.25, rotation: -Math.PI / 2 },
+      { ref: 'nightstand', x: 2.91, z: 2.15, rotation: -Math.PI / 2 },
+      { ref: 'tv',         x: 0.00, z: 3.20, rotation: Math.PI / 2 },    // напротив кровати
+
+      // хранение и велосипед — у входа, чтобы не носить их через всю комнату
+      { ref: 'dresser',    x: 0.26, z: 1.30, rotation: Math.PI / 2 },
+      { ref: 'rack',       x: 0.22, z: 2.20, rotation: Math.PI / 2 },
+      { ref: 'bike',       x: 2.91, z: 0.85, rotation: 0 }
     ]
   }
 ];
