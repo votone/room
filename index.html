@@ -325,8 +325,7 @@ const LAYOUTS = [
       // вешалка рядом с гитарой, в рабочей зоне
       { ref: 'rack',       x: 2.58, z: 5.40, rotation: -Math.PI / 2 },
 
-      // ковёр начинается за зоной открывания шкафа, иначе створка чиркает по ворсу
-      { ref: 'rug240x340', x: 1.30, z: 2.95, rotation: 0 },
+      { ref: 'rug240x340', x: 1.30, z: 2.50, rotation: 0 },
       { ref: 'nightstand', x: 0.20, z: 1.52, rotation: Math.PI / 2 },
       { ref: 'bed',        x: 1.00, z: 2.55, rotation: Math.PI / 2 },
       { ref: 'nightstand', x: 0.20, z: 3.62, rotation: Math.PI / 2 },
@@ -371,6 +370,9 @@ const LAYOUTS = [
     ]
   }
 ];
+
+// дуги открывания рисуются выше ковра, чтобы он их не перекрывал
+const ARC_HEIGHT = 0.03;
 
 const COLORS = {
   floor: 0xd8cbb6,
@@ -655,11 +657,11 @@ function buildDoor(o) {
     const a = (i / 24) * (Math.PI / 2);
     arcPoints.push(new THREE.Vector3(
       hx + (atStart ? 1 : -1) * Math.cos(a) * o.width,
-      0.012,
+      ARC_HEIGHT,
       Math.sin(a) * o.width
     ));
   }
-  arcPoints.push(new THREE.Vector3(hx, 0.012, 0));
+  arcPoints.push(new THREE.Vector3(hx, ARC_HEIGHT, 0));
   const arc = new THREE.Line(
     new THREE.BufferGeometry().setFromPoints(arcPoints),
     new THREE.LineDashedMaterial({ color: 0x8e949b, dashSize: 0.08, gapSize: 0.05 })
@@ -901,9 +903,9 @@ function buildWardrobe(item) {
     const points = [];
     for (let i = 0; i <= 20; i++) {
       const a = (i / 20) * (Math.PI / 2);
-      points.push(new THREE.Vector3(hinge.x - sx * Math.cos(a) * leaf, 0.012, hinge.y + Math.sin(a) * leaf));
+      points.push(new THREE.Vector3(hinge.x - sx * Math.cos(a) * leaf, ARC_HEIGHT, hinge.y + Math.sin(a) * leaf));
     }
-    points.push(new THREE.Vector3(hinge.x, 0.012, hinge.y));
+    points.push(new THREE.Vector3(hinge.x, ARC_HEIGHT, hinge.y));
     const arc = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(points),
       new THREE.LineDashedMaterial({ color: 0x8e949b, dashSize: 0.08, gapSize: 0.05 })
