@@ -67,7 +67,8 @@
   #hud dd { margin: 0; font-variant-numeric: tabular-nums; }
   #hud p { margin: 0; color: var(--muted); font-size: 12px; }
   #hud-missing { margin: 0 0 8px; color: #b45309; }
-  #hud-missing[hidden] { display: none; }
+  #hud-sale { margin: 0 0 8px; }
+  #hud-missing[hidden], #hud-sale[hidden] { display: none; }
 
   #controls {
     position: fixed;
@@ -131,6 +132,7 @@
     <dt>Вещи</dt><dd id="hud-items">—</dd>
   </dl>
   <p id="hud-missing" hidden></p>
+  <p id="hud-sale" hidden></p>
   <p id="hud-hint">Левая кнопка — поворот, колесо — масштаб, правая кнопка — сдвиг. Ближние стены скрываются автоматически.</p>
 </details>
 
@@ -222,7 +224,8 @@ const LIBRARY = {
   // компьютерный стул: размер типовой, нужен чтобы видеть свободное место у стола
   chair:    { kind: 'chair',    status: 'owned', label: 'Стул',  size: { width: 0.62, depth: 0.62, height: 1.05 } },
 
-  // настенные предметы: x/z — точка на плоскости стены, y — низ, rotation смотрит в комнату
+  /* Настенные предметы: x/z — точка на плоскости стены, y — низ, rotation смотрит
+     в комнату. mount: 'wall' — на кронштейне, 'stand' — стоит на подставке. */
   tv:       { kind: 'tv',       status: 'owned', label: 'Телевизор 1.23 × 0.71', y: 0.75,
               size: { width: 1.23, depth: 0.12, height: 0.71 } },
 
@@ -233,6 +236,13 @@ const LIBRARY = {
 
   nightstand: { kind: 'dresser', status: 'wishlist', label: 'Тумба 0.45 × 0.40', drawers: 2,
                 size: { width: 0.45, depth: 0.40, height: 0.50 } },
+
+  // узкая высокая тумба под телевизор — туда, где стена не держит кронштейн
+  tvStand:  { kind: 'dresser',  status: 'wishlist', label: 'Тумба под ТВ 1.40 × 0.35', drawers: 3,
+              size: { width: 1.40, depth: 0.35, height: 0.80 } },
+
+  wardrobe: { kind: 'wardrobe', status: 'wishlist', label: 'Шкаф 1.20 × 0.60',
+              size: { width: 1.20, depth: 0.60, height: 2.36 } },
 
   /* Ковры магазинных размеров. Задача — закрыть пол зоны, а не украсить угол,
      поэтому берутся самые крупные, что влезают между стенами. */
@@ -257,12 +267,19 @@ const FIXED = [
 
   // кондиционер под потолком на стене ниши — слева сверху, если смотреть на окно
   { kind: 'ac', status: 'fixed', label: 'Кондиционер', x: 2.80, z: 5.90, y: ROOM.height - 0.42, rotation: -Math.PI / 2,
-    size: { width: 0.85, depth: 0.29, height: 0.30 } }
+    size: { width: 0.85, depth: 0.29, height: 0.30 } },
+
+  // выключатель на две клавиши: 0.26 от проёма со стороны ручки, центр на 0.95 от пола
+  { kind: 'switch', status: 'fixed', x: 1.68, z: 0, y: 0.91, rotation: 0,
+    size: { width: 0.08, depth: 0.012, height: 0.08 } }
 ];
 
 /* Планировки. x/z — центр предмета в метрах, y — низ (0 = пол), rotation в радианах:
    0 — задней стороной к стене z = 0, PI — к стене z = max,
-   PI/2 — к стене x = 0, -PI/2 — к стене x = max. */
+   PI/2 — к стене x = 0, -PI/2 — к стене x = max.
+
+   forSale — купленные вещи, которым в этой планировке места нет: они идут на продажу,
+   и панель не считает их пропавшими. */
 const LAYOUTS = [
   {
     title: 'Вариант 1',
@@ -292,7 +309,36 @@ const LAYOUTS = [
     ]
   },
   {
+    /* То же, но стена справа не держит кронштейн: телевизор стоит на узкой высокой
+       тумбе. Комод туда не влезает и уходит на продажу, в углу у входа встаёт шкаф. */
     title: 'Вариант 2',
+    forSale: ['dresser'],
+    items: [
+      { ref: 'rug170x240', x: 1.40, z: 5.50, rotation: Math.PI / 2 },
+      { ref: 'desk',       x: 0.50, z: 5.50, rotation: Math.PI / 2 },
+      { ref: 'chair',      x: 1.25, z: 5.50, rotation: -Math.PI / 2 },
+      { ref: 'guitar',     x: 2.56, z: 5.90, rotation: -Math.PI / 2 },
+
+      { ref: 'screen',     x: 1.15, z: 4.45, rotation: 0, span: 2.30 },
+      { ref: 'shelving',   x: 2.975, z: 4.855, rotation: -Math.PI / 2 },
+
+      { ref: 'rug240x340', x: 1.30, z: 2.50, rotation: 0 },
+      { ref: 'nightstand', x: 0.20, z: 3.45, rotation: Math.PI / 2 },
+      { ref: 'nightstand', x: 0.20, z: 1.37, rotation: Math.PI / 2 },
+      { ref: 'bed',        x: 1.00, z: 2.40, rotation: Math.PI / 2 },
+
+      // телевизор стоит на тумбе, а не висит
+      { ref: 'tvStand',    x: 2.935, z: 2.40, rotation: -Math.PI / 2 },
+      { ref: 'tv',         x: 3.11,  z: 2.40, rotation: -Math.PI / 2, y: 0.80, mount: 'stand' },
+
+      // шкаф в углу у входа, в 0.78 от проёма: ближе нельзя, там выключатель
+      { ref: 'wardrobe',   x: 0.60, z: 0.30, rotation: 0 },
+      { ref: 'rack',       x: 0.22, z: 0.95, rotation: Math.PI / 2 },
+      { ref: 'bike',       x: 2.91, z: 0.85, rotation: 0 }
+    ]
+  },
+  {
+    title: 'Вариант 3',
     items: [
       /* Комната узкая и длинная, свет только в торце. Перегородка поперёк отрезала бы
          свет и съела бы метр пола, поэтому зоны разделены не ширмой, а порядком вещей:
@@ -816,16 +862,48 @@ function buildCurtains(item) {
   return g;
 }
 
-// телевизор на кронштейне: строится от плоскости стены в сторону комнаты (+Z)
+// телевизор: на кронштейне или на подставке. строится от плоскости стены в комнату (+Z)
 function buildTv(item) {
   const g = new THREE.Group();
   const { width: w, height: h } = item.size;
-  const arm = 0.07;
+  const onStand = item.mount === 'stand';
+  const panel = onStand ? 0.12 : 0.10;   // вынос экрана от стены
 
-  g.add(box(0.16, 0.34, 0.03, COLORS.mount, 0, h / 2, 0.015));
-  g.add(box(0.09, 0.09, arm, COLORS.mount, 0, h / 2, 0.03 + arm / 2));
-  g.add(box(w, h, 0.04, COLORS.tvBody, 0, h / 2, 0.03 + arm + 0.02));
-  g.add(box(w - 0.04, h - 0.04, 0.006, COLORS.tvScreen, 0, h / 2, 0.03 + arm + 0.043));
+  if (onStand) {
+    g.add(box(0.32, 0.02, 0.22, COLORS.mount, 0, 0.01, panel));        // опорная пластина
+    g.add(box(0.06, 0.1, 0.05, COLORS.mount, 0, 0.06, panel));         // стойка
+  } else {
+    g.add(box(0.16, 0.34, 0.03, COLORS.mount, 0, h / 2, 0.015));
+    g.add(box(0.09, 0.09, 0.07, COLORS.mount, 0, h / 2, 0.065));
+  }
+
+  const y = onStand ? h / 2 + 0.11 : h / 2;
+  g.add(box(w, h, 0.04, COLORS.tvBody, 0, y, panel));
+  g.add(box(w - 0.04, h - 0.04, 0.006, COLORS.tvScreen, 0, y, panel + 0.023));
+  return g;
+}
+
+function buildWardrobe(item) {
+  const g = new THREE.Group();
+  const { width: w, depth: d, height: h } = item.size;
+
+  g.add(box(w, h, d, COLORS.caseBody, 0, h / 2, 0));
+  for (const sx of [-1, 1]) {
+    g.add(box(w / 2 - 0.02, h - 0.06, 0.02, COLORS.caseFront, sx * w / 4, h / 2, d / 2 + 0.01));
+    g.add(box(0.02, 0.18, 0.025, COLORS.handle, sx * 0.06, h * 0.47, d / 2 + 0.03));
+  }
+  return g;
+}
+
+// выключатель на две клавиши
+function buildSwitch(item) {
+  const g = new THREE.Group();
+  const { width: w, depth: d, height: h } = item.size;
+
+  g.add(box(w, h, d, COLORS.acBody, 0, h / 2, d / 2));
+  for (const sx of [-1, 1]) {
+    g.add(box(w * 0.38, h * 0.72, 0.004, COLORS.acPanel, sx * w * 0.21, h / 2, d + 0.002));
+  }
   return g;
 }
 
@@ -1052,7 +1130,9 @@ const builders = {
   rack: buildRack,
   chair: buildChair,
   screen: buildScreen,
-  rug: buildRug
+  rug: buildRug,
+  wardrobe: buildWardrobe,
+  switch: buildSwitch
 };
 
 // высота предмета для подписи: у кровати её задаёт не size.height
@@ -1060,7 +1140,7 @@ function itemTop(item) {
   return (item.y || 0) + (item.size.height || 0.55);
 }
 
-const WALL_MOUNTED = new Set(['tv', 'ac']);
+const WALL_MOUNTED = new Set(['tv', 'ac', 'switch']);
 
 // стена, на которой висит предмет: та, чья внутренняя нормаль совпадает с его разворотом
 function findWall(item) {
@@ -1088,8 +1168,9 @@ function placeItem(item, collector) {
   scene.add(g);
   collector.push(g);
 
-  // предмет на стене исчезает вместе с ней, иначе висит в воздухе
-  const wall = WALL_MOUNTED.has(item.kind) ? findWall(item) : null;
+  // предмет на стене исчезает вместе с ней, иначе висит в воздухе; стоящий на тумбе — нет
+  const onWall = WALL_MOUNTED.has(item.kind) && item.mount !== 'stand';
+  const wall = onWall ? findWall(item) : null;
   if (wall) g.userData.mountWall = wall;
 
   if (item.label) {
@@ -1140,22 +1221,28 @@ function showLayout(index) {
 
 const OWNED = Object.keys(LIBRARY).filter(key => LIBRARY[key].status === 'owned');
 
-// всё купленное должно найти место; что к покупке — по желанию
+const shortName = key => LIBRARY[key].label.split(' ')[0].toLowerCase();
+
+// всё купленное должно найти место или уйти на продажу; что к покупке — по желанию
 function reportItems(index) {
-  const placed = new Set(LAYOUTS[index].items.map(item => item.ref));
-  const missing = OWNED.filter(key => !placed.has(key));
+  const layout = LAYOUTS[index];
+  const placed = new Set(layout.items.map(item => item.ref));
+  const forSale = (layout.forSale || []).filter(key => !placed.has(key));
+  const missing = OWNED.filter(key => !placed.has(key) && !forSale.includes(key));
   // одинаковых предметов может стоять несколько, поэтому считаем размещения, не ключи
-  const extra = LAYOUTS[index].items.filter(item => LIBRARY[item.ref]?.status === 'wishlist').length;
+  const extra = layout.items.filter(item => LIBRARY[item.ref]?.status === 'wishlist').length;
 
   document.getElementById('hud-items').textContent =
-    (OWNED.length - missing.length) + ' из ' + OWNED.length +
+    (OWNED.length - missing.length - forSale.length) + ' из ' + OWNED.length +
     (extra ? ' + ' + extra + ' к покупке' : '');
 
   const warning = document.getElementById('hud-missing');
-  warning.textContent = missing.length
-    ? 'Не размещено: ' + missing.map(key => LIBRARY[key].label.split(' ')[0].toLowerCase()).join(', ')
-    : '';
+  warning.textContent = missing.length ? 'Не размещено: ' + missing.map(shortName).join(', ') : '';
   warning.hidden = missing.length === 0;
+
+  const sale = document.getElementById('hud-sale');
+  sale.textContent = forSale.length ? 'На продажу: ' + forSale.map(shortName).join(', ') : '';
+  sale.hidden = forSale.length === 0;
 }
 
 const tabsBar = document.getElementById('tabs');
