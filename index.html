@@ -1,0 +1,1331 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>План комнаты</title>
+<style>
+  :root {
+    --bg: #eef1f5;
+    --panel: rgba(255, 255, 255, 0.92);
+    --text: #1d2228;
+    --muted: #5d6771;
+    --line: #c9d1da;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    margin: 0;
+    overscroll-behavior: none;
+  }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    overflow: hidden;
+    -webkit-text-size-adjust: 100%;
+  }
+  #app {
+    position: fixed;
+    inset: 0;
+    touch-action: none;           /* жесты уходят в сцену, а не в прокрутку страницы */
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  canvas { display: block; touch-action: none; }
+
+  #hud {
+    position: fixed;
+    top: max(12px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 10px 12px;
+    backdrop-filter: blur(6px);
+    max-width: min(260px, calc(100vw - 24px));
+  }
+  #hud summary {
+    list-style: none;
+    cursor: pointer;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  #hud summary::-webkit-details-marker { display: none; }
+  #hud summary::after {
+    content: "▾";
+    color: var(--muted);
+    font-size: 11px;
+    transition: transform 0.15s;
+  }
+  #hud[open] summary::after { transform: rotate(180deg); }
+  #hud dl { margin: 8px 0; display: grid; grid-template-columns: auto auto; gap: 2px 10px; }
+  #hud dt { color: var(--muted); }
+  #hud dd { margin: 0; font-variant-numeric: tabular-nums; }
+  #hud p { margin: 0; color: var(--muted); font-size: 12px; }
+  #hud-missing { margin: 0 0 8px; color: #b45309; }
+  #hud-missing[hidden] { display: none; }
+
+  #controls {
+    position: fixed;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;           /* иначе fixed + left:50% ужимает панель до половины экрана */
+    max-width: calc(100vw - 16px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  #tabs, #toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    max-width: 100%;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 6px;
+    backdrop-filter: blur(6px);
+  }
+  button {
+    font: inherit;
+    color: var(--text);
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 8px 12px;
+    min-height: 40px;
+    cursor: pointer;
+    white-space: nowrap;
+    touch-action: manipulation;   /* без задержки 300 мс и зума по двойному тапу */
+  }
+  button:hover { background: #f3f6f9; }
+  button[aria-pressed="true"] { background: #2f6fd0; border-color: #2f6fd0; color: #fff; }
+
+  @media (max-width: 560px) {
+    body { font-size: 13px; }
+    #hud { padding: 8px 10px; max-width: min(240px, calc(100vw - 24px)); }
+    #tabs, #toolbar { gap: 4px; padding: 5px; }
+    button { padding: 8px 10px; }
+  }
+  @media (max-height: 420px) {
+    #hud p { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<details id="hud" open>
+  <summary>План комнаты</summary>
+  <dl>
+    <dt>Габарит</dt><dd id="hud-size">—</dd>
+    <dt>Высота</dt><dd id="hud-height">—</dd>
+    <dt>Площадь</dt><dd id="hud-area">—</dd>
+    <dt>Вещи</dt><dd id="hud-items">—</dd>
+  </dl>
+  <p id="hud-missing" hidden></p>
+  <p id="hud-hint">Левая кнопка — поворот, колесо — масштаб, правая кнопка — сдвиг. Ближние стены скрываются автоматически.</p>
+</details>
+
+<div id="controls">
+  <div id="tabs"></div>
+  <div id="toolbar">
+    <button id="btn-reset" data-short="Сброс">Сброс вида</button>
+    <button id="btn-top">Сверху</button>
+    <button id="btn-grid">Сетка</button>
+    <button id="btn-labels">Подписи</button>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ------------------------------------------------------------------ *
+ *  Обмер комнаты. Всё, что меняется, — здесь.
+ *
+ *  Контур — по внутренней поверхности стен, обход от левого угла
+ *  у двери по часовой стрелке (если смотреть сверху, X вправо, Z вглубь).
+ *  Длины стен по обходу:
+ *    1  3.11  стена с дверью      6  1.12
+ *    2  5.18                      7  0.10
+ *    3  0.31                      8  0.43  несущая свая
+ *    4  1.43                      9  0.10
+ *    5  2.80  стена с окном      10  5.06
+ *  Контур замыкается без остатка: 3.11 + 0.10 = 0.31 + 2.80 + 0.10,
+ *  5.18 + 1.43 = 1.12 + 0.43 + 5.06.
+ * ------------------------------------------------------------------ */
+const ROOM = {
+  height: 2.615,
+  wallThickness: 0.1,
+  outline: [
+    [0.00, 0.00],  // 0 — старт, левый угол у двери
+    [3.11, 0.00],  // 1
+    [3.11, 5.18],  // 2
+    [2.80, 5.18],  // 3
+    [2.80, 6.61],  // 4
+    [0.00, 6.61],  // 5
+    [0.00, 5.49],  // 6
+    [0.10, 5.49],  // 7 — свая выступает в комнату на 0.10
+    [0.10, 5.06],  // 8
+    [0.00, 5.06]   // 9
+  ]
+};
+
+/* Проёмы по номеру стены (стена N — от точки N к точке N+1).
+   offset — от начала стены по ходу обхода, sill — высота низа проёма.
+   Дверь и окно неизменны: это часть обмера, как размеры и положение стен. */
+const OPENINGS = {
+  // дверь: 0.43 от правого угла, проём 0.70 без наличников
+  0: [{ kind: 'door', offset: 1.98, width: 0.70, height: 2.00, sill: 0, hinge: 'end' }],
+  // окно: 0.59 и 0.55 по краям стены 2.80 → ширина 1.66; подоконник взят по умолчанию
+  4: [{ kind: 'window', offset: 0.59, width: 1.66, height: 1.66, sill: 0.80 }]
+};
+
+/* Библиотека предметов: размеры и вид. Планировки ссылаются на эти ключи, поэтому
+   один предмет можно ставить по-разному в разных вариантах.
+
+   status: 'owned'    — уже куплено, место в комнате найти обязательно;
+           'wishlist' — предстоит купить, в планировке можно не использовать.
+   Новые предметы добавляются со статусом 'wishlist'. */
+const LIBRARY = {
+  bed:      { kind: 'bed',      status: 'owned', label: 'Кровать 1.6 × 2.0',   size: { width: 1.6, length: 2.0 } },
+  desk:     { kind: 'table',    status: 'owned', label: 'Стол 1.60 × 0.80',    size: { width: 1.6, depth: 0.8, height: 0.75 } },
+  dresser:  { kind: 'dresser',  status: 'owned', label: 'Комод 0.97 × 0.51',   size: { width: 0.965, depth: 0.51, height: 0.88 }, drawers: 4 },
+  shelving: { kind: 'shelving', status: 'owned', label: 'Стеллаж 0.65 × 0.27', size: { width: 0.65, depth: 0.27, height: 1.86 }, shelves: 6 },
+
+  // велосипед стоит вертикально в подставке, на заднем колесе
+  bike:     { kind: 'bike',     status: 'owned', label: 'Велосипед 0.40 × 0.98', size: { width: 0.4, depth: 0.98, height: 1.74 } },
+
+  // гитара 0.96 на стойке с тремя ножками; размер — пятно стойки на полу
+  guitar:   { kind: 'guitar',   status: 'owned', label: 'Гитара на стойке',      size: { width: 0.32, depth: 0.48, height: 1.10 } },
+
+  // складная вешалка: две скрещенные рамы
+  rack:     { kind: 'rack',     status: 'owned', label: 'Вешалка 0.49 × 0.44',   size: { width: 0.49, depth: 0.435, height: 0.87 } },
+
+  // компьютерный стул: размер типовой, нужен чтобы видеть свободное место у стола
+  chair:    { kind: 'chair',    status: 'owned', label: 'Стул',  size: { width: 0.62, depth: 0.62, height: 1.05 } },
+
+  // настенные предметы: x/z — точка на плоскости стены, y — низ, rotation смотрит в комнату
+  tv:       { kind: 'tv',       status: 'owned', label: 'Телевизор 1.23 × 0.71', y: 0.75,
+              size: { width: 1.23, depth: 0.12, height: 0.71 } },
+
+  /* Ширма 2.75 в развороте, 4 секции по 0.69. span в планировке — на сколько она
+     растянута по прямой: чем меньше, тем круче зигзаг и глубже занимаемая полоса. */
+  screen:   { kind: 'screen',   status: 'wishlist', label: 'Ширма 2.75 × 1.85', panels: 4,
+              size: { width: 2.75, depth: 0.6, height: 1.85 } },
+
+  nightstand: { kind: 'dresser', status: 'wishlist', label: 'Тумба 0.45 × 0.40', drawers: 2,
+                size: { width: 0.45, depth: 0.40, height: 0.50 } },
+
+  /* Ковры магазинных размеров. Задача — закрыть пол зоны, а не украсить угол,
+     поэтому берутся самые крупные, что влезают между стенами. */
+  rug160x230: { kind: 'rug', status: 'wishlist', label: 'Ковёр 1.6 × 2.3',
+                size: { width: 1.6, depth: 2.3, height: 0.012 } },
+  rug170x240: { kind: 'rug', status: 'wishlist', label: 'Ковёр 1.7 × 2.4',
+                size: { width: 1.7, depth: 2.4, height: 0.012 } },
+  rug240x340: { kind: 'rug', status: 'wishlist', label: 'Ковёр 2.4 × 3.4',
+                size: { width: 2.4, depth: 3.4, height: 0.012 } }
+};
+
+/* Неизменное: привязано к комнате наравне со стенами, окном и дверью,
+   в планировках не двигается. */
+const FIXED = [
+  // батарея под окном: показывает зону, которую нельзя заставлять
+  { kind: 'radiator', status: 'fixed', label: 'Батарея', x: 1.38, z: 6.565, y: 0.15, rotation: Math.PI,
+    size: { width: 1.2, depth: 0.09, height: 0.5 } },
+
+  // шторы в пол, гардина во всю стену с окном; от стены занимают 0.23
+  { kind: 'curtains', status: 'fixed', x: 1.40, z: 6.50, rotation: Math.PI,
+    size: { width: 2.8, depth: 0.23, height: ROOM.height }, opening: 1.24 },
+
+  // кондиционер под потолком на стене ниши — слева сверху, если смотреть на окно
+  { kind: 'ac', status: 'fixed', label: 'Кондиционер', x: 2.80, z: 5.90, y: ROOM.height - 0.42, rotation: -Math.PI / 2,
+    size: { width: 0.85, depth: 0.29, height: 0.30 } }
+];
+
+/* Планировки. x/z — центр предмета в метрах, y — низ (0 = пол), rotation в радианах:
+   0 — задней стороной к стене z = 0, PI — к стене z = max,
+   PI/2 — к стене x = 0, -PI/2 — к стене x = max. */
+const LAYOUTS = [
+  {
+    title: 'Вариант 1',
+    items: [
+      // рабочая зона у окна: стол торцом к окну, длинной стороной к стене со сваей
+      { ref: 'desk',     x: 0.50, z: 5.50, rotation: Math.PI / 2 },
+      { ref: 'chair',    x: 1.25, z: 5.50, rotation: -Math.PI / 2 },
+      { ref: 'guitar',   x: 2.56, z: 5.90, rotation: -Math.PI / 2 },   // под кондиционером
+
+      { ref: 'rug170x240', x: 1.40, z: 5.50, rotation: Math.PI / 2 },   // 2.4 вдоль комнаты
+
+      // ширма от стены со сваей: закрывает стол целиком, проход вдоль правой стены
+      { ref: 'screen',   x: 1.15, z: 4.45, rotation: 0, span: 2.30 },
+
+      // стеллаж в углублении напротив сваи, вплотную к углу у уступа
+      { ref: 'shelving', x: 2.975, z: 4.855, rotation: -Math.PI / 2 },
+
+      // зона сна за ширмой
+      { ref: 'rug240x340', x: 1.30, z: 2.50, rotation: 0 },
+      { ref: 'nightstand', x: 0.20, z: 3.45, rotation: Math.PI / 2 },
+      { ref: 'nightstand', x: 0.20, z: 1.37, rotation: Math.PI / 2 },
+      { ref: 'bed',        x: 1.00, z: 2.40, rotation: Math.PI / 2 },
+      { ref: 'dresser',    x: 2.855, z: 2.40, rotation: -Math.PI / 2 },
+      { ref: 'tv',         x: 3.11,  z: 2.40, rotation: -Math.PI / 2, y: 1.00 },  // над комодом
+      { ref: 'rack',       x: 1.60, z: 0.24, rotation: 0 },           // слева от двери
+      { ref: 'bike',       x: 2.91, z: 0.85, rotation: 0 }
+    ]
+  },
+  {
+    title: 'Вариант 2',
+    items: [
+      // стол у окна, кровать изголовьем к правой стене, проход вдоль левой стены.
+      // зоны разделены не ширмой, а расстановкой и двумя коврами
+      { ref: 'rug160x230', x: 1.45, z: 5.55, rotation: Math.PI / 2 },   // 2.3 поперёк комнаты
+      { ref: 'desk',       x: 1.55, z: 5.90, rotation: 0 },
+      { ref: 'chair',      x: 1.55, z: 5.15, rotation: 0 },
+      { ref: 'nightstand', x: 2.91, z: 4.65, rotation: -Math.PI / 2 },
+      { ref: 'rug240x340', x: 1.50, z: 2.70, rotation: 0 },
+      { ref: 'bed',        x: 2.11, z: 3.60, rotation: -Math.PI / 2 },
+      { ref: 'dresser',  x: 0.26, z: 1.50, rotation: Math.PI / 2 },
+      { ref: 'shelving', x: 0.14, z: 0.50, rotation: Math.PI / 2 },
+      { ref: 'bike',     x: 1.00, z: 0.22, rotation: Math.PI / 2 },
+      { ref: 'guitar',   x: 0.30, z: 2.60, rotation: Math.PI / 2 },
+      { ref: 'rack',     x: 2.89, z: 1.80, rotation: -Math.PI / 2 },
+      { ref: 'tv',       x: 0.00, z: 3.60, rotation: Math.PI / 2 }    // напротив кровати
+    ]
+  }
+];
+
+const COLORS = {
+  floor: 0xd8cbb6,
+  wall: 0xf2f0ec,
+  wallEdge: 0x9aa3ad,
+  glass: 0x9fc6e8,
+  frame: 0xb0b6bd,
+  bedFrame: 0x8a6a4b,
+  mattress: 0xe9e4da,
+  pillow: 0xf7f5f1,
+  blanket: 0x6f8aa6,
+  tableTop: 0xa97c50,
+  tableLeg: 0x6f7378,
+  door: 0xbfa98a,
+  radiator: 0xe6e8e9,
+  curtain: 0xd9d3c7,
+  rail: 0x9aa0a6,
+  caseBody: 0xb79a76,
+  caseFront: 0xcbb08a,
+  handle: 0x8a8f94,
+  shelf: 0xb79a76,
+  tvBody: 0x33383d,
+  tvScreen: 0x1b1f23,
+  mount: 0x53585d,
+  acBody: 0xf4f6f7,
+  acPanel: 0xdfe3e6,
+  bikeFrame: 0x3f6383,
+  bikeTire: 0x2d3034,
+  bikeParts: 0x8d9298,
+  stand: 0x6f7378,
+  guitarBody: 0xc0864a,
+  guitarNeck: 0x7a4f2b,
+  guitarDark: 0x2f2a26,
+  rack: 0x9aa0a6,
+  chairBody: 0x3a4047,
+  chairBase: 0x55595e,
+  screenPanel: 0xd2ccc0,
+  screenFrame: 0x8f8678,
+  rugBorder: 0xa89880,
+  rugField: 0xc6bda9
+};
+
+/* --------------------------- контур ------------------------------- */
+const outline = ROOM.outline.map(([x, z]) => new THREE.Vector2(x, z));
+
+function signedArea(points) {
+  let sum = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    sum += a.x * b.y - b.x * a.y;
+  }
+  return sum / 2;
+}
+
+const area = signedArea(outline);
+if (area < 0) {
+  console.warn('Контур задан в обратную сторону: внутренние стороны стен будут наружу.');
+}
+
+const bounds = new THREE.Box2().setFromPoints(outline);
+const roomSize = bounds.getSize(new THREE.Vector2());
+const roomCenter = bounds.getCenter(new THREE.Vector2());
+
+/* ------------------------------ сцена ----------------------------- */
+const container = document.getElementById('app');
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xeef1f5);
+
+const isTouch = window.matchMedia('(pointer: coarse)').matches;
+
+const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 200);
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, isTouch ? 1.75 : 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+container.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 1.2;
+controls.maxDistance = 60;
+controls.maxPolarAngle = Math.PI / 2 - 0.01;
+controls.rotateSpeed = isTouch ? 0.6 : 1;
+controls.zoomSpeed = isTouch ? 0.8 : 1;
+// один палец — поворот, два пальца — щипок (масштаб) и сдвиг
+controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+
+const center = new THREE.Vector3(roomCenter.x, ROOM.height / 2, roomCenter.y);
+
+scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+scene.add(new THREE.HemisphereLight(0xffffff, 0xb9c0c8, 0.7));
+
+const fill = new THREE.DirectionalLight(0xffffff, 0.5);
+fill.position.set(-6, 5, -4);
+scene.add(fill);
+
+const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+sun.position.set(roomCenter.x + 4, 13, roomCenter.y + 3);
+sun.castShadow = true;
+sun.shadow.mapSize.setScalar(isTouch ? 1024 : 2048);
+sun.shadow.camera.left = -10;
+sun.shadow.camera.right = 10;
+sun.shadow.camera.top = 10;
+sun.shadow.camera.bottom = -10;
+sun.shadow.camera.far = 40;
+sun.shadow.bias = -0.0008;
+scene.add(sun);
+scene.add(sun.target);
+sun.target.position.copy(center);
+
+/* ------------------------------ пол ------------------------------- */
+const floorShape = new THREE.Shape(outline);
+const floorGeometry = new THREE.ExtrudeGeometry(floorShape, { depth: 0.05, bevelEnabled: false });
+const floor = new THREE.Mesh(floorGeometry, new THREE.MeshLambertMaterial({ color: COLORS.floor }));
+floor.rotation.x = Math.PI / 2;   // плоскость шейпа (x, y) ложится в (x, z), толщина уходит вниз
+floor.receiveShadow = true;
+scene.add(floor);
+
+const grid = new THREE.GridHelper(20, 20, 0xaab2bb, 0xccd3da);
+grid.position.set(roomCenter.x, -0.06, roomCenter.y);
+scene.add(grid);
+
+/* ------------------------------ стены ----------------------------- */
+const wallMaterial = new THREE.MeshLambertMaterial({ color: COLORS.wall, side: THREE.DoubleSide });
+const wallGroups = [];
+
+// направление стены i
+function wallDirection(index) {
+  const a = outline[index];
+  const b = outline[(index + 1) % outline.length];
+  return b.clone().sub(a).normalize();
+}
+
+// в углу, где стены сходятся снаружи, остаётся щель — такой конец стены продлевается
+function needsExtension(cornerIndex) {
+  const n = outline.length;
+  const prev = wallDirection((cornerIndex - 1 + n) % n);
+  const next = wallDirection(cornerIndex % n);
+  return prev.x * next.y - prev.y * next.x > 0;
+}
+
+function buildWall(index) {
+  const from = outline[index];
+  const to = outline[(index + 1) % outline.length];
+  const openings = OPENINGS[index] || [];
+
+  const dir = to.clone().sub(from);
+  const length = dir.length();
+  dir.normalize();
+  const inward = new THREE.Vector2(-dir.y, dir.x);
+  const t = ROOM.wallThickness;
+
+  const head = needsExtension(index) ? t : 0;
+  const tail = needsExtension((index + 1) % outline.length) ? t : 0;
+
+  const shape = new THREE.Shape();
+  shape.moveTo(-head, 0);
+  shape.lineTo(length + tail, 0);
+  shape.lineTo(length + tail, ROOM.height);
+  shape.lineTo(-head, ROOM.height);
+  shape.closePath();
+
+  for (const o of openings) {
+    const hole = new THREE.Path();
+    hole.moveTo(o.offset, o.sill);
+    hole.lineTo(o.offset + o.width, o.sill);
+    hole.lineTo(o.offset + o.width, o.sill + o.height);
+    hole.lineTo(o.offset, o.sill + o.height);
+    hole.closePath();
+    shape.holes.push(hole);
+  }
+
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false });
+  geometry.translate(0, 0, -t);   // контур — внутренняя поверхность, стена растёт наружу
+  const mesh = new THREE.Mesh(geometry, wallMaterial);
+  mesh.receiveShadow = true;   // тень от стен кладёт пятно на пол и мешает читать план
+
+  const edges = new THREE.LineSegments(
+    new THREE.EdgesGeometry(geometry, 25),
+    new THREE.LineBasicMaterial({ color: COLORS.wallEdge })
+  );
+
+  // Локальный базис стены: X — вдоль стены, Y — вверх, Z — внутрь комнаты.
+  const group = new THREE.Group();
+  group.matrixAutoUpdate = false;
+  group.matrix.makeBasis(
+    new THREE.Vector3(dir.x, 0, dir.y),
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(inward.x, 0, inward.y)
+  );
+  group.matrix.setPosition(from.x, 0, from.y);
+  group.add(mesh, edges);
+
+  for (const o of openings) {
+    if (o.kind === 'window') group.add(buildWindow(o));
+    if (o.kind === 'door') group.add(buildDoor(o));
+  }
+
+  group.userData = {
+    length,
+    normal: new THREE.Vector3(inward.x, 0, inward.y),
+    center: new THREE.Vector3(
+      from.x + dir.x * length / 2,
+      ROOM.height / 2,
+      from.y + dir.y * length / 2
+    )
+  };
+
+  scene.add(group);
+  wallGroups.push(group);
+}
+
+function buildWindow(o) {
+  const g = new THREE.Group();
+  const t = ROOM.wallThickness;
+  const cx = o.offset + o.width / 2;
+  const cy = o.sill + o.height / 2;
+
+  const glass = new THREE.Mesh(
+    new THREE.BoxGeometry(o.width, o.height, 0.02),
+    new THREE.MeshLambertMaterial({ color: COLORS.glass, transparent: true, opacity: 0.35 })
+  );
+  glass.position.set(cx, cy, -t / 2);
+  g.add(glass);
+
+  const frameMat = new THREE.MeshLambertMaterial({ color: COLORS.frame });
+  const bar = (w, h, x, y) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, t + 0.01), frameMat);
+    m.position.set(x, y, -t / 2);
+    return m;
+  };
+  g.add(bar(o.width + 0.08, 0.05, cx, o.sill));
+  g.add(bar(o.width + 0.08, 0.05, cx, o.sill + o.height));
+  g.add(bar(0.05, o.height, o.offset, cy));
+  g.add(bar(0.05, o.height, o.offset + o.width, cy));
+  g.add(bar(0.04, o.height, cx, cy));
+
+  const sill = new THREE.Mesh(
+    new THREE.BoxGeometry(o.width + 0.14, 0.04, 0.22),
+    new THREE.MeshLambertMaterial({ color: 0xf0ece6 })
+  );
+  sill.position.set(cx, o.sill - 0.02, 0.02);
+  sill.castShadow = true;
+  g.add(sill);
+
+  return g;
+}
+
+function buildDoor(o) {
+  const g = new THREE.Group();
+  const t = ROOM.wallThickness;
+
+  const frameMat = new THREE.MeshLambertMaterial({ color: COLORS.frame });
+  const bar = (w, h, x, y) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, t + 0.01), frameMat);
+    m.position.set(x, y, -t / 2);
+    return m;
+  };
+  g.add(bar(0.05, o.height, o.offset, o.sill + o.height / 2));
+  g.add(bar(0.05, o.height, o.offset + o.width, o.sill + o.height / 2));
+  g.add(bar(o.width + 0.1, 0.05, o.offset + o.width / 2, o.sill + o.height));
+
+  // полотно, открытое внутрь комнаты на 90°
+  const atStart = o.hinge !== 'end';
+  const leafGeo = new THREE.BoxGeometry(o.width, o.height, 0.04);
+  leafGeo.translate((atStart ? 1 : -1) * o.width / 2, o.height / 2, 0);
+  const leaf = new THREE.Mesh(leafGeo, new THREE.MeshLambertMaterial({ color: COLORS.door }));
+  leaf.castShadow = true;
+  leaf.rotation.y = atStart ? -Math.PI / 2 : Math.PI / 2;
+  const hinge = new THREE.Group();
+  hinge.position.set(atStart ? o.offset : o.offset + o.width, o.sill, 0);
+  hinge.add(leaf);
+  g.add(hinge);
+
+  // дуга открывания на полу
+  const arcPoints = [];
+  const hx = atStart ? o.offset : o.offset + o.width;
+  for (let i = 0; i <= 24; i++) {
+    const a = (i / 24) * (Math.PI / 2);
+    arcPoints.push(new THREE.Vector3(
+      hx + (atStart ? 1 : -1) * Math.cos(a) * o.width,
+      0.012,
+      Math.sin(a) * o.width
+    ));
+  }
+  arcPoints.push(new THREE.Vector3(hx, 0.012, 0));
+  const arc = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints(arcPoints),
+    new THREE.LineDashedMaterial({ color: 0x8e949b, dashSize: 0.08, gapSize: 0.05 })
+  );
+  arc.computeLineDistances();
+  g.add(arc);
+
+  return g;
+}
+
+outline.forEach((_, i) => buildWall(i));
+
+/* Короткие грани (щёки ниши и сваи) не решают сами, видны они или нет: иначе выступ
+   остаётся висеть, когда его стена скрыта. Они следуют за ближайшими длинными
+   стенами в обе стороны по контуру. */
+const SHORT_WALL = 0.6;
+const longWalls = wallGroups.filter(g => g.userData.length >= SHORT_WALL);
+
+for (let i = 0; i < wallGroups.length; i++) {
+  const group = wallGroups[i];
+  if (group.userData.length >= SHORT_WALL || longWalls.length === 0) continue;
+
+  const step = dirIndex => {
+    let j = i;
+    for (let n = 0; n < wallGroups.length; n++) {
+      j = (j + dirIndex + wallGroups.length) % wallGroups.length;
+      if (wallGroups[j].userData.length >= SHORT_WALL) return wallGroups[j];
+    }
+    return null;
+  };
+  group.userData.anchors = [step(-1), step(1)].filter(Boolean);
+}
+
+/* ----------------------------- подписи ---------------------------- */
+const annotations = [];
+let labelsVisible = false;
+
+function makeLabel(text, x, y, z, scale = 0.0038) {
+  const pad = 16;
+  const font = '600 44px -apple-system, Segoe UI, Roboto, Arial, sans-serif';
+  const measure = document.createElement('canvas').getContext('2d');
+  measure.font = font;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(measure.measureText(text).width) + pad * 2;
+  canvas.height = 72;
+
+  const c = canvas.getContext('2d');
+  c.font = font;
+  c.fillStyle = 'rgba(255,255,255,0.92)';
+  c.strokeStyle = '#c9d1da';
+  c.lineWidth = 2;
+  c.beginPath();
+  c.roundRect(1, 1, canvas.width - 2, canvas.height - 2, 12);
+  c.fill();
+  c.stroke();
+  c.fillStyle = '#1d2228';
+  c.textBaseline = 'middle';
+  c.fillText(text, pad, canvas.height / 2 + 2);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true }));
+  sprite.scale.set(canvas.width * scale, canvas.height * scale, 1);
+  sprite.position.set(x, y, z);
+  sprite.renderOrder = 10;
+  scene.add(sprite);
+  return sprite;
+}
+
+// подписи стен живут всё время, подписи мебели пересоздаются при смене планировки
+function addStaticLabel(...args) {
+  const sprite = makeLabel(...args);
+  annotations.push(sprite);
+  return sprite;
+}
+
+// длина каждой стены, кроме совсем коротких — подписи на них не читаются
+for (const group of wallGroups) {
+  const { length, center: mid, normal } = group.userData;
+  if (length < 0.25) continue;
+  addStaticLabel(
+    length.toFixed(2),
+    mid.x + normal.x * 0.32,
+    0.05,
+    mid.z + normal.z * 0.32,
+    0.0032
+  );
+}
+
+/* ----------------------------- мебель ----------------------------- */
+function box(w, h, d, color, x, y, z) {
+  const m = new THREE.Mesh(
+    new THREE.BoxGeometry(w, h, d),
+    new THREE.MeshLambertMaterial({ color })
+  );
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+
+function buildBed(item) {
+  const g = new THREE.Group();
+  const w = item.size.width;
+  const l = item.size.length;
+
+  g.add(box(w, 0.3, l, COLORS.bedFrame, 0, 0.15, 0));
+  g.add(box(w - 0.08, 0.2, l - 0.08, COLORS.mattress, 0, 0.4, 0));
+  g.add(box(w - 0.12, 0.08, l * 0.62, COLORS.blanket, 0, 0.53, l * 0.17));
+  g.add(box(w * 0.42, 0.12, 0.38, COLORS.pillow, -w * 0.23, 0.56, -l / 2 + 0.33));
+  g.add(box(w * 0.42, 0.12, 0.38, COLORS.pillow,  w * 0.23, 0.56, -l / 2 + 0.33));
+  g.add(box(w, 0.55, 0.07, COLORS.bedFrame, 0, 0.42, -l / 2 - 0.02));
+  return g;
+}
+
+// стол на двух опорах с подъёмным механизмом: база на полу, телескоп, траверса
+function buildTable(item) {
+  const g = new THREE.Group();
+  const { width: w, depth: d, height: h } = item.size;
+  const top = 0.025;
+
+  g.add(box(w, top, d, COLORS.tableTop, 0, h - top / 2, 0));
+
+  for (const sx of [-1, 1]) {
+    const x = sx * (w / 2 - 0.22);
+    g.add(box(0.08, 0.05, d * 0.78, COLORS.tableLeg, x, 0.025, 0));           // база
+    g.add(box(0.12, h * 0.56, 0.12, COLORS.tableLeg, x, h * 0.28 + 0.05, 0)); // нижняя секция
+    g.add(box(0.09, h * 0.42, 0.09, COLORS.tableLeg, x, h * 0.72, 0));        // выдвижная секция
+    g.add(box(0.07, 0.03, d * 0.62, COLORS.tableLeg, x, h - top - 0.015, 0)); // траверса
+  }
+  return g;
+}
+
+function buildDresser(item) {
+  const g = new THREE.Group();
+  const { width: w, depth: d, height: h } = item.size;
+  const count = item.drawers || 4;
+  const gap = 0.012;
+
+  g.add(box(w, h, d, COLORS.caseBody, 0, h / 2, 0));
+
+  const front = (h - gap * (count + 1)) / count;
+  for (let i = 0; i < count; i++) {
+    const y = gap + front / 2 + i * (front + gap);
+    g.add(box(w - gap * 2, front, 0.02, COLORS.caseFront, 0, y, d / 2 + 0.01));
+    g.add(box(w * 0.34, 0.016, 0.022, COLORS.handle, 0, y + front / 2 - 0.045, d / 2 + 0.03));
+  }
+  return g;
+}
+
+// стеллаж: нижняя и верхняя полки — дно и верх конструкции
+function buildShelving(item) {
+  const g = new THREE.Group();
+  const { width: w, depth: d, height: h } = item.size;
+  const count = item.shelves || 6;
+  const board = 0.02;
+
+  for (const sx of [-1, 1]) {
+    g.add(box(board, h, d, COLORS.shelf, sx * (w / 2 - board / 2), h / 2, 0));
+  }
+  const step = (h - board) / (count - 1);
+  for (let i = 0; i < count; i++) {
+    g.add(box(w - board * 2, board, d, COLORS.shelf, 0, board / 2 + i * step, 0));
+  }
+  return g;
+}
+
+function buildRadiator(item) {
+  const g = new THREE.Group();
+  const { width: w, depth: d, height: h } = item.size;
+  const pitch = 0.062;
+  const ribs = Math.max(2, Math.round(w / pitch));
+
+  for (let i = 0; i < ribs; i++) {
+    const x = -w / 2 + pitch / 2 + i * (w / ribs);
+    g.add(box(pitch * 0.72, h, d, COLORS.radiator, x, h / 2, 0));
+  }
+  // коллекторы сверху и снизу
+  g.add(box(w, 0.035, d * 0.55, COLORS.radiator, 0, 0.02, 0));
+  g.add(box(w, 0.035, d * 0.55, COLORS.radiator, 0, h - 0.02, 0));
+  return g;
+}
+
+// шторы в пол на потолочном карнизе: две панели по краям, середина окна открыта
+function buildCurtains(item) {
+  const g = new THREE.Group();
+  const { width: w, depth: d, height: h } = item.size;
+  const rail = h - 0.06;
+  const panel = (w - (item.opening || w * 0.55)) / 2;
+  const folds = 6;
+  const foldWidth = panel / folds;
+
+  g.add(box(w, 0.03, 0.04, COLORS.rail, 0, rail, -d / 2 + 0.06));
+  for (const sx of [-1, 1]) {
+    const edge = sx * w / 2;
+    for (let i = 0; i < folds; i++) {
+      const x = edge - sx * (foldWidth / 2 + i * foldWidth);
+      const z = -d / 2 + 0.06 + (i % 2 ? 0.1 : 0.03);
+      g.add(box(foldWidth * 1.05, rail - 0.02, 0.055, COLORS.curtain, x, (rail - 0.02) / 2, z));
+    }
+  }
+  return g;
+}
+
+// телевизор на кронштейне: строится от плоскости стены в сторону комнаты (+Z)
+function buildTv(item) {
+  const g = new THREE.Group();
+  const { width: w, height: h } = item.size;
+  const arm = 0.07;
+
+  g.add(box(0.16, 0.34, 0.03, COLORS.mount, 0, h / 2, 0.015));
+  g.add(box(0.09, 0.09, arm, COLORS.mount, 0, h / 2, 0.03 + arm / 2));
+  g.add(box(w, h, 0.04, COLORS.tvBody, 0, h / 2, 0.03 + arm + 0.02));
+  g.add(box(w - 0.04, h - 0.04, 0.006, COLORS.tvScreen, 0, h / 2, 0.03 + arm + 0.043));
+  return g;
+}
+
+// настенный блок кондиционера, тоже от плоскости стены в сторону комнаты
+function buildAc(item) {
+  const g = new THREE.Group();
+  const { width: w, depth: d, height: h } = item.size;
+
+  g.add(box(w, h, d, COLORS.acBody, 0, h / 2, d / 2));
+  g.add(box(w - 0.02, 0.05, d * 0.75, COLORS.acPanel, 0, 0.035, d * 0.62));  // жалюзи
+  g.add(box(w * 0.2, 0.012, 0.012, COLORS.mount, w * 0.3, h * 0.42, d + 0.004));
+  return g;
+}
+
+// труба между двумя точками — из них собран велосипед
+function tube(group, from, to, radius, color) {
+  const dir = new THREE.Vector3().subVectors(to, from);
+  const mesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius, radius, dir.length(), 10),
+    new THREE.MeshLambertMaterial({ color })
+  );
+  mesh.position.copy(from).addScaledVector(dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+  mesh.castShadow = true;
+  group.add(mesh);
+}
+
+function wheel(group, y, z, radius) {
+  const mesh = new THREE.Mesh(
+    new THREE.TorusGeometry(radius, 0.022, 8, 28),
+    new THREE.MeshLambertMaterial({ color: COLORS.bikeTire })
+  );
+  mesh.rotation.y = Math.PI / 2;
+  mesh.position.set(0, y, z);
+  mesh.castShadow = true;
+  group.add(mesh);
+}
+
+// велосипед вертикально в подставке, на заднем колесе
+function buildBike(item) {
+  const g = new THREE.Group();
+  const { width: w, depth: d } = item.size;
+  const p = (y, z) => new THREE.Vector3(0, y, z);
+
+  // подставка
+  g.add(box(w, 0.03, d, COLORS.stand, 0, 0.015, 0));
+  for (const sx of [-1, 1]) {
+    g.add(box(0.025, 0.14, 0.3, COLORS.stand, sx * 0.075, 0.08, -0.12));
+  }
+
+  const rear = p(0.36, -0.12);
+  const front = p(1.40, 0.02);
+  const bottom = p(0.62, -0.02);   // каретка
+  const seat = p(0.98, -0.20);
+  const headTube = p(1.10, 0.10);
+
+  wheel(g, rear.y, rear.z, 0.34);
+  wheel(g, front.y, front.z, 0.34);
+
+  tube(g, bottom, rear, 0.014, COLORS.bikeFrame);       // перо
+  tube(g, seat, rear, 0.012, COLORS.bikeFrame);
+  tube(g, bottom, seat, 0.017, COLORS.bikeFrame);       // подседельная
+  tube(g, bottom, headTube, 0.019, COLORS.bikeFrame);   // нижняя
+  tube(g, seat, headTube, 0.016, COLORS.bikeFrame);     // верхняя
+  tube(g, headTube, front, 0.015, COLORS.bikeParts);    // вилка
+  tube(g, headTube, p(1.23, 0.14), 0.014, COLORS.bikeParts);
+
+  // руль и шатун поперёк рамы
+  tube(g, new THREE.Vector3(-w / 2 + 0.02, 1.24, 0.15), new THREE.Vector3(w / 2 - 0.02, 1.24, 0.15), 0.013, COLORS.bikeParts);
+  tube(g, new THREE.Vector3(-0.08, bottom.y, bottom.z), new THREE.Vector3(0.08, bottom.y, bottom.z), 0.011, COLORS.bikeParts);
+
+  g.add(box(0.07, 0.035, 0.22, COLORS.bikeParts, 0, 1.03, -0.22));   // седло
+  return g;
+}
+
+// гитара длиной 0.96 на стойке с тремя ножками
+function buildGuitar(item) {
+  const g = new THREE.Group();
+  const v = (x, y, z) => new THREE.Vector3(x, y, z);
+  const cup = 0.13;          // высота опорной чаши стойки
+  const column = v(0, 0.57, -0.07);
+
+  // стойка: три ножки, колонна, чаша под корпус и фиксатор грифа
+  tube(g, v(0, 0.02, -0.21), v(0, 0.03, 0), 0.012, COLORS.stand);
+  tube(g, v(-0.15, 0.02, 0.21), v(0, 0.03, 0), 0.012, COLORS.stand);
+  tube(g, v(0.15, 0.02, 0.21), v(0, 0.03, 0), 0.012, COLORS.stand);
+  tube(g, v(0, 0.03, 0), column, 0.014, COLORS.stand);
+  for (const sx of [-1, 1]) {
+    tube(g, v(sx * 0.03, cup, -0.05), v(sx * 0.09, cup + 0.06, 0.05), 0.009, COLORS.stand);
+    tube(g, column, v(sx * 0.05, 0.62, -0.02), 0.008, COLORS.stand);
+  }
+
+  // сама гитара, прислонённая к стойке с лёгким наклоном назад
+  const guitar = new THREE.Group();
+  const disc = (radius, y, color) => {
+    const m = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius, radius, 0.095, 20),
+      new THREE.MeshLambertMaterial({ color })
+    );
+    m.rotation.x = Math.PI / 2;
+    m.position.set(0, y, 0);
+    m.castShadow = true;
+    return m;
+  };
+  guitar.add(disc(0.165, 0.30, COLORS.guitarBody));          // нижняя обечайка
+  guitar.add(disc(0.125, 0.50, COLORS.guitarBody));          // верхняя
+  guitar.add(box(0.19, 0.22, 0.095, COLORS.guitarBody, 0, 0.40, 0));   // талия
+  guitar.add(disc(0.042, 0.44, COLORS.guitarDark));          // розетка
+  guitar.add(box(0.09, 0.018, 0.012, COLORS.guitarDark, 0, 0.25, 0.05));
+  guitar.add(box(0.055, 0.365, 0.022, COLORS.guitarNeck, 0, 0.805, 0.045));
+  guitar.add(box(0.075, 0.105, 0.018, COLORS.guitarDark, 0, 1.04, 0.045));
+
+  guitar.position.set(0, cup - 0.135, -0.02);   // низ корпуса ложится в чашу
+  guitar.rotation.x = -0.14;
+  g.add(guitar);
+  return g;
+}
+
+// складная вешалка: две скрещенные рамы, на верхних штангах висят вещи
+function buildRack(item) {
+  const { width: w, depth: d, height: h } = item.size;
+  const g = new THREE.Group();
+  const half = w / 2;
+
+  const frame = (zBottom, zTop) => {
+    const left = [new THREE.Vector3(-half, 0.01, zBottom), new THREE.Vector3(-half * 0.92, h, zTop)];
+    const right = [new THREE.Vector3(half, 0.01, zBottom), new THREE.Vector3(half * 0.92, h, zTop)];
+    tube(g, left[0], left[1], 0.013, COLORS.rack);
+    tube(g, right[0], right[1], 0.013, COLORS.rack);
+    tube(g, left[1], right[1], 0.012, COLORS.rack);   // штанга для вещей
+    const lerp = (pair, t) => new THREE.Vector3().lerpVectors(pair[0], pair[1], t);
+    tube(g, lerp(left, 0.12), lerp(right, 0.12), 0.01, COLORS.rack);
+  };
+
+  frame(-d / 2, 0.09);
+  frame(d / 2, -0.09);
+
+  // шарнир в месте пересечения рам
+  for (const sx of [-1, 1]) {
+    tube(g,
+      new THREE.Vector3(sx * half * 0.95, h * 0.707, -0.02),
+      new THREE.Vector3(sx * half * 0.95, h * 0.707, 0.02),
+      0.016, COLORS.mount);
+  }
+  return g;
+}
+
+// компьютерный стул на крестовине
+function buildChair(item) {
+  const g = new THREE.Group();
+  const v = (x, y, z) => new THREE.Vector3(x, y, z);
+
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    const end = v(Math.cos(a) * 0.27, 0.035, Math.sin(a) * 0.27);
+    tube(g, v(0, 0.06, 0), end, 0.02, COLORS.chairBase);
+    g.add(box(0.05, 0.07, 0.05, COLORS.chairBody, end.x, 0.035, end.z));   // ролик
+  }
+  tube(g, v(0, 0.06, 0), v(0, 0.44, 0), 0.032, COLORS.chairBase);
+
+  g.add(box(0.48, 0.08, 0.46, COLORS.chairBody, 0, 0.46, 0));              // сиденье
+  const back = box(0.44, 0.52, 0.06, COLORS.chairBody, 0, 0.78, -0.21);
+  back.rotation.x = 0.12;
+  g.add(back);
+  for (const sx of [-1, 1]) {
+    g.add(box(0.05, 0.03, 0.28, COLORS.chairBase, sx * 0.26, 0.66, 0.02));
+    g.add(box(0.04, 0.16, 0.04, COLORS.chairBase, sx * 0.26, 0.56, -0.08));
+  }
+  return g;
+}
+
+/* Складная ширма: секции идут зигзагом. span — ширина, которую она перекрывает
+   по прямой; угол секций считается из неё, поэтому полная длина сохраняется. */
+function buildScreen(item) {
+  const g = new THREE.Group();
+  const { width: total, height } = item.size;
+  const panels = item.panels || 4;
+  const segment = total / panels;
+  const span = Math.min(item.span || total * 0.6, total * 0.995);
+  const angle = Math.acos(span / total);
+  const dx = segment * Math.cos(angle);
+  const dz = segment * Math.sin(angle);
+
+  const points = [new THREE.Vector2(-span / 2, dz / 2)];
+  for (let i = 0; i < panels; i++) {
+    const last = points[points.length - 1];
+    points.push(new THREE.Vector2(last.x + dx, last.y + (i % 2 ? dz : -dz)));
+  }
+
+  for (let i = 0; i < panels; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const panel = box(segment, height - 0.04, 0.03, COLORS.screenPanel,
+      (a.x + b.x) / 2, height / 2, (a.y + b.y) / 2);
+    panel.rotation.y = -Math.atan2(b.y - a.y, b.x - a.x);
+    g.add(panel);
+  }
+  for (const p of points) {
+    tube(g, new THREE.Vector3(p.x, 0.01, p.y), new THREE.Vector3(p.x, height, p.y), 0.022, COLORS.screenFrame);
+  }
+  return g;
+}
+
+function buildRug(item) {
+  const g = new THREE.Group();
+  const { width: w, depth: d, height: h } = item.size;
+
+  g.add(box(w, h, d, COLORS.rugBorder, 0, h / 2, 0));
+  g.add(box(w - 0.14, h, d - 0.14, COLORS.rugField, 0, h * 0.9, 0));
+  return g;
+}
+
+const builders = {
+  bed: buildBed,
+  table: buildTable,
+  dresser: buildDresser,
+  shelving: buildShelving,
+  radiator: buildRadiator,
+  curtains: buildCurtains,
+  tv: buildTv,
+  ac: buildAc,
+  bike: buildBike,
+  guitar: buildGuitar,
+  rack: buildRack,
+  chair: buildChair,
+  screen: buildScreen,
+  rug: buildRug
+};
+
+// высота предмета для подписи: у кровати её задаёт не size.height
+function itemTop(item) {
+  return (item.y || 0) + (item.size.height || 0.55);
+}
+
+const WALL_MOUNTED = new Set(['tv', 'ac']);
+
+// стена, на которой висит предмет: та, чья внутренняя нормаль совпадает с его разворотом
+function findWall(item) {
+  const dir = new THREE.Vector3(Math.sin(item.rotation || 0), 0, Math.cos(item.rotation || 0));
+  const position = new THREE.Vector3(item.x, 0, item.z);
+  let best = null;
+  let bestDistance = Infinity;
+
+  for (const group of wallGroups) {
+    const normal = group.userData.normal;
+    if (normal.dot(dir) < 0.9) continue;
+    const distance = Math.abs(position.clone().sub(group.userData.center).dot(normal));
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = group;
+    }
+  }
+  return best;
+}
+
+function placeItem(item, collector) {
+  const g = builders[item.kind](item);
+  g.position.set(item.x, item.y || 0, item.z);
+  g.rotation.y = item.rotation || 0;
+  scene.add(g);
+  collector.push(g);
+
+  // предмет на стене исчезает вместе с ней, иначе висит в воздухе
+  const wall = WALL_MOUNTED.has(item.kind) ? findWall(item) : null;
+  if (wall) g.userData.mountWall = wall;
+
+  if (item.label) {
+    const note = { fixed: ' · не двигается', wishlist: ' · к покупке' }[item.status] || '';
+    const sprite = makeLabel(item.label + note, item.x, itemTop(item) + 0.3, item.z);
+    sprite.visible = labelsVisible;
+    if (wall) sprite.userData.mountWall = wall;
+    collector.push(sprite);
+  }
+}
+
+const fixedObjects = [];
+for (const item of FIXED) placeItem(item, fixedObjects);
+
+/* --------------------------- планировки --------------------------- */
+let layoutObjects = [];
+let currentLayout = 0;
+
+function disposeObject(object) {
+  scene.remove(object);
+  object.traverse(node => {
+    node.geometry?.dispose();
+    const material = node.material;
+    if (Array.isArray(material)) material.forEach(m => m.dispose());
+    else material?.dispose();
+  });
+}
+
+function showLayout(index) {
+  currentLayout = index;
+  layoutObjects.forEach(disposeObject);
+  layoutObjects = [];
+
+  for (const placement of LAYOUTS[index].items) {
+    const preset = LIBRARY[placement.ref];
+    if (!preset) {
+      console.warn('В библиотеке нет предмета: ' + placement.ref);
+      continue;
+    }
+    placeItem({ ...preset, ...placement }, layoutObjects);
+  }
+
+  for (const [i, btn] of tabButtons.entries()) {
+    btn.setAttribute('aria-pressed', String(i === index));
+  }
+  reportItems(index);
+}
+
+const OWNED = Object.keys(LIBRARY).filter(key => LIBRARY[key].status === 'owned');
+
+// всё купленное должно найти место; что к покупке — по желанию
+function reportItems(index) {
+  const placed = new Set(LAYOUTS[index].items.map(item => item.ref));
+  const missing = OWNED.filter(key => !placed.has(key));
+  // одинаковых предметов может стоять несколько, поэтому считаем размещения, не ключи
+  const extra = LAYOUTS[index].items.filter(item => LIBRARY[item.ref]?.status === 'wishlist').length;
+
+  document.getElementById('hud-items').textContent =
+    (OWNED.length - missing.length) + ' из ' + OWNED.length +
+    (extra ? ' + ' + extra + ' к покупке' : '');
+
+  const warning = document.getElementById('hud-missing');
+  warning.textContent = missing.length
+    ? 'Не размещено: ' + missing.map(key => LIBRARY[key].label.split(' ')[0].toLowerCase()).join(', ')
+    : '';
+  warning.hidden = missing.length === 0;
+}
+
+const tabsBar = document.getElementById('tabs');
+const tabButtons = LAYOUTS.map((layout, i) => {
+  const btn = document.createElement('button');
+  btn.id = 'tab-' + i;
+  btn.textContent = layout.title;
+  btn.addEventListener('click', () => showLayout(i));
+  tabsBar.appendChild(btn);
+  return btn;
+});
+
+showLayout(0);
+
+/* ---------------------------- интерфейс --------------------------- */
+document.getElementById('hud-size').textContent =
+  roomSize.x.toFixed(2) + ' × ' + roomSize.y.toFixed(2) + ' м';
+document.getElementById('hud-height').textContent = ROOM.height.toFixed(2) + ' м';
+document.getElementById('hud-area').textContent = Math.abs(area).toFixed(2) + ' м²';
+
+let userMovedCamera = false;
+controls.addEventListener('start', () => { userMovedCamera = true; });
+
+const viewTarget = new THREE.Vector3(roomCenter.x, ROOM.height / 2, roomCenter.y);
+
+// Смотрим со стороны двери, чтобы дальней оказалась стена с окном.
+// На вертикальном экране — вдоль длинной стороны и выше, иначе комната занимает треть кадра.
+function orbitDirection() {
+  const portrait = camera.aspect < 1;
+  const azimuth = THREE.MathUtils.degToRad(portrait ? 200 : 220);
+  const elevation = THREE.MathUtils.degToRad(portrait ? 40 : 24);
+  return new THREE.Vector3(
+    Math.cos(elevation) * Math.sin(azimuth),
+    Math.sin(elevation),
+    Math.cos(elevation) * Math.cos(azimuth)
+  );
+}
+
+// углы коробки комнаты по внешней стороне стен — по ним считается кадрирование
+const roomCorners = [];
+const wt = ROOM.wallThickness;
+for (const x of [bounds.min.x - wt, bounds.max.x + wt]) {
+  for (const y of [0, ROOM.height]) {
+    for (const z of [bounds.min.y - wt, bounds.max.y + wt]) roomCorners.push(new THREE.Vector3(x, y, z));
+  }
+}
+
+// минимальное расстояние, на котором все углы комнаты попадают в кадр при текущих пропорциях экрана
+function fitDistance(direction, target, margin = 1.06) {
+  const vFov = THREE.MathUtils.degToRad(camera.fov);
+  const tanV = Math.tan(vFov / 2);
+  const tanH = tanV * camera.aspect;
+
+  const dir = direction.clone().normalize();
+  const up = Math.abs(dir.y) > 0.99 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+  const right = new THREE.Vector3().crossVectors(up, dir).normalize();
+  const upv = new THREE.Vector3().crossVectors(dir, right).normalize();
+
+  let distance = 0;
+  const v = new THREE.Vector3();
+  for (const corner of roomCorners) {
+    v.copy(corner).sub(target);
+    const depth = v.dot(dir);
+    distance = Math.max(
+      distance,
+      depth + Math.abs(v.dot(right)) / tanH * margin,
+      depth + Math.abs(v.dot(upv)) / tanV * margin
+    );
+  }
+  return distance;
+}
+
+function applyView(position, target) {
+  camera.position.copy(position);
+  controls.target.copy(target);
+  controls.update();
+}
+
+function defaultView() {
+  const dir = orbitDirection();
+  const d = fitDistance(dir, viewTarget);
+  applyView(viewTarget.clone().addScaledVector(dir, d), viewTarget);
+}
+
+function topView() {
+  const target = new THREE.Vector3(roomCenter.x, 0, roomCenter.y);
+  const dir = new THREE.Vector3(0, 1, 0);
+  const d = fitDistance(dir, target, 1.03);
+  applyView(new THREE.Vector3(target.x, target.y + d, target.z + 0.01), target);
+}
+
+document.getElementById('btn-reset').addEventListener('click', () => {
+  userMovedCamera = false;
+  defaultView();
+});
+document.getElementById('btn-top').addEventListener('click', () => {
+  userMovedCamera = true;
+  topView();
+});
+
+const toggle = (btn, initial, apply) => {
+  btn.setAttribute('aria-pressed', String(initial));
+  apply(initial);
+  btn.addEventListener('click', () => {
+    const next = btn.getAttribute('aria-pressed') !== 'true';
+    btn.setAttribute('aria-pressed', String(next));
+    apply(next);
+  });
+};
+toggle(document.getElementById('btn-grid'), true, v => { grid.visible = v; });
+toggle(document.getElementById('btn-labels'), false, v => {
+  labelsVisible = v;
+  for (const list of [annotations, fixedObjects, layoutObjects]) {
+    for (const obj of list) {
+      if (obj.isSprite) obj.visible = v;
+    }
+  }
+});
+
+const narrow = window.matchMedia('(max-width: 560px)');
+
+// на узком экране панель свёрнута, на тач-устройстве подсказка — про пальцы
+document.getElementById('hud').open = !narrow.matches;
+if (isTouch) {
+  document.getElementById('hud-hint').textContent =
+    'Один палец — поворот, два пальца — масштаб и сдвиг. Ближние стены скрываются автоматически.';
+}
+
+// на узком экране подписи кнопок короче, чтобы панель осталась в одну строку
+const shortLabels = [...document.querySelectorAll('#toolbar button[data-short]')]
+  .map(btn => ({ btn, full: btn.textContent, short: btn.dataset.short }));
+
+function applyLabels(isNarrow) {
+  for (const { btn, full, short } of shortLabels) btn.textContent = isNarrow ? short : full;
+}
+applyLabels(narrow.matches);
+narrow.addEventListener('change', e => applyLabels(e.matches));
+
+/* ----------------------------- рендер ----------------------------- */
+function resize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+  // поворот экрана и появление адресной строки меняют пропорции: пока камеру не трогали — вписываем заново
+  if (!userMovedCamera) defaultView();
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 250));
+resize();
+defaultView();
+
+const toCamera = new THREE.Vector3();
+
+function updateWallVisibility() {
+  for (const group of wallGroups) {
+    if (group.userData.anchors) continue;
+    toCamera.copy(camera.position).sub(group.userData.center);
+    // стена стоит между камерой и комнатой — прячем
+    group.visible = group.userData.normal.dot(toCamera) >= 0;
+  }
+  for (const group of wallGroups) {
+    const anchors = group.userData.anchors;
+    if (anchors) group.visible = anchors.every(a => a.visible);
+  }
+  for (const list of [fixedObjects, layoutObjects]) {
+    for (const obj of list) {
+      const wall = obj.userData.mountWall;
+      if (wall) obj.visible = wall.visible && (!obj.isSprite || labelsVisible);
+    }
+  }
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  updateWallVisibility();
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
