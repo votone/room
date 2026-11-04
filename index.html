@@ -322,18 +322,21 @@ const LAYOUTS = [
       { ref: 'screen',     x: 1.15, z: 4.45, rotation: 0, span: 2.30 },
       { ref: 'shelving',   x: 2.975, z: 4.855, rotation: -Math.PI / 2 },
 
-      { ref: 'rug240x340', x: 1.30, z: 2.50, rotation: 0 },
-      { ref: 'nightstand', x: 0.20, z: 3.45, rotation: Math.PI / 2 },
-      { ref: 'nightstand', x: 0.20, z: 1.37, rotation: Math.PI / 2 },
-      { ref: 'bed',        x: 1.00, z: 2.40, rotation: Math.PI / 2 },
+      // вешалка рядом с гитарой, в рабочей зоне
+      { ref: 'rack',       x: 2.58, z: 5.40, rotation: -Math.PI / 2 },
+
+      // ковёр начинается за зоной открывания шкафа, иначе створка чиркает по ворсу
+      { ref: 'rug240x340', x: 1.30, z: 2.95, rotation: 0 },
+      { ref: 'nightstand', x: 0.20, z: 1.52, rotation: Math.PI / 2 },
+      { ref: 'bed',        x: 1.00, z: 2.55, rotation: Math.PI / 2 },
+      { ref: 'nightstand', x: 0.20, z: 3.62, rotation: Math.PI / 2 },
 
       // телевизор стоит на тумбе, а не висит
-      { ref: 'tvStand',    x: 2.935, z: 2.40, rotation: -Math.PI / 2 },
-      { ref: 'tv',         x: 3.11,  z: 2.40, rotation: -Math.PI / 2, y: 0.80, mount: 'stand' },
+      { ref: 'tvStand',    x: 2.935, z: 2.55, rotation: -Math.PI / 2 },
+      { ref: 'tv',         x: 3.11,  z: 2.55, rotation: -Math.PI / 2, y: 0.80, mount: 'stand' },
 
       // шкаф в углу у входа, в 0.78 от проёма: ближе нельзя, там выключатель
       { ref: 'wardrobe',   x: 0.60, z: 0.30, rotation: 0 },
-      { ref: 'rack',       x: 0.22, z: 0.95, rotation: Math.PI / 2 },
       { ref: 'bike',       x: 2.91, z: 0.85, rotation: 0 }
     ]
   },
@@ -886,11 +889,27 @@ function buildTv(item) {
 function buildWardrobe(item) {
   const g = new THREE.Group();
   const { width: w, depth: d, height: h } = item.size;
+  const leaf = w / 2;
 
   g.add(box(w, h, d, COLORS.caseBody, 0, h / 2, 0));
   for (const sx of [-1, 1]) {
-    g.add(box(w / 2 - 0.02, h - 0.06, 0.02, COLORS.caseFront, sx * w / 4, h / 2, d / 2 + 0.01));
+    g.add(box(leaf - 0.02, h - 0.06, 0.02, COLORS.caseFront, sx * w / 4, h / 2, d / 2 + 0.01));
     g.add(box(0.02, 0.18, 0.025, COLORS.handle, sx * 0.06, h * 0.47, d / 2 + 0.03));
+
+    // дуга открывания створки: показывает место, которое нельзя заставлять
+    const hinge = new THREE.Vector2(sx * w / 2, d / 2);
+    const points = [];
+    for (let i = 0; i <= 20; i++) {
+      const a = (i / 20) * (Math.PI / 2);
+      points.push(new THREE.Vector3(hinge.x - sx * Math.cos(a) * leaf, 0.012, hinge.y + Math.sin(a) * leaf));
+    }
+    points.push(new THREE.Vector3(hinge.x, 0.012, hinge.y));
+    const arc = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.LineDashedMaterial({ color: 0x8e949b, dashSize: 0.08, gapSize: 0.05 })
+    );
+    arc.computeLineDistances();
+    g.add(arc);
   }
   return g;
 }
