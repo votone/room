@@ -183,9 +183,10 @@ const COMMON_ITEMS = [
    перегородки, угол доступен через дверцу. На нём круглая мойка с крылом: крыло в углу, чаша над дверцей.
    Над стиральной нет шкафов. Телевизор над столом. */
 const CORNER = { size: 0.90, door: 0.30 };
-// машина 0.60 × 0.45, по 2 см с боков, чтобы корпус не передавал вибрацию; сзади 0.13 под шланги.
+// машина 0.60 × 0.45, по 2 см с боков, чтобы корпус не передавал вибрацию. Секция глубиной 0.52:
+// 2 см перед машиной, 5 см сзади под шланги. Столешница здесь на 8 см мельче, чем у левой стены.
 // Со стороны угла стенка ниши — глухой фасад углового модуля, со стороны двери — боковина
-const WASHER_NICHE = { machine: 0.60, depth: 0.45, gap: 0.02, side: 0.016 };
+const WASHER_NICHE = { machine: 0.60, depth: 0.45, gap: 0.02, side: 0.016, unitDepth: 0.52 };
 const WASHER_UNIT_WIDTH = WASHER_NICHE.machine + WASHER_NICHE.gap * 2 + WASHER_NICHE.side;   // 0.656
 const WASHER_UNIT_OFFSET = 2.83 - 0.60 - WASHER_UNIT_WIDTH;   // от правого угла стены с дверью; 0.60 — глубина гарнитура у левой стены
 /* Плоский воздуховод 220 × 90: сечение 198 см² против 177 у круглого Ø150, поэтому тягу не теряет.
@@ -207,14 +208,14 @@ const VARIANT_1 = [
     duct: 'flat',
     sections: [
       // bowl — центр чаши от угла: чаша Ø0.40 целиком над модулем, посудомойке не мешает; крыло к углу
-      { kind: 'corner', label: 'Угловой 0.90 с мойкой', width: CORNER.size, bowl: 0.68 },
+      { kind: 'corner', label: 'Угловой 0.90 с мойкой', width: CORNER.size, bowl: 0.68, doors: 2 },   // doors — навесной над мойкой: две дверцы по 0.45, как на фото
       { kind: 'dishwasher', label: 'Посудомойка 0.45', width: 0.45, hinge: 'right' },
       { kind: 'cooker', label: 'Газовая 0.60', width: 0.60 },
       { kind: 'cabinet', label: 'Шкаф 0.45', width: 0.45, hinge: 'right' },
       { kind: 'cabinet', label: 'Шкаф 0.60', width: 0.60, hinge: 'right', shelf: true }
     ] },
   { kind: 'washerUnit', label: 'Стиральная, ниша 0.64', wall: 2, offset: WASHER_UNIT_OFFSET,
-    size: { width: WASHER_UNIT_WIDTH, depth: 0.60, height: 0.90 } },
+    size: { width: WASHER_UNIT_WIDTH, depth: WASHER_NICHE.unitDepth, height: 0.90 } },
   // от вентвыхода у правой стены до воздуховода на левых шкафах; высоту задаёт buildVentDuct
   { kind: 'ventDuct', wall: 2, offset: FLAT_DUCT.outlet, away: FLAT_DUCT.gap,
     size: { width: 2.83 - FLAT_DUCT.outlet - FLAT_DUCT.gap, depth: FLAT_DUCT.depth, height: FLAT_DUCT.height } },
