@@ -225,10 +225,13 @@ const VARIANT_1 = [
 
 /* Вариант 2 — копия варианта 1 и навесные шкафы над секцией стиральной. В углу навесной угловой
    шкаф 0.60 × 0.60 с фасадом под 45°; над угловым модулем у левой стены после него остаётся шкаф 0.30.
-   wallCorner — сторона углового навесного, wallCabinet — навесной шкаф над секцией стиральной. */
+   Вытяжка встроена в навесной шкаф над плитой.
+   wallCorner — сторона углового навесного, wallCabinet — навесной шкаф над секцией стиральной,
+   hoodCabinet — вытяжка в шкафу. */
 const VARIANT_2 = VARIANT_1.map(item =>
   item.kind === 'kitchenSet'
-    ? { ...item, sections: item.sections.map(s => s.kind === 'corner' ? { ...s, wallCorner: 0.60 } : s) }
+    ? { ...item, sections: item.sections.map(s =>
+        s.kind === 'corner' ? { ...s, wallCorner: 0.60 } : s.kind === 'cooker' ? { ...s, hoodCabinet: true } : s) }
     : item.kind === 'washerUnit' ? { ...item, wallCabinet: true } : item);
 
 const VARIANT_3 = [
@@ -659,8 +662,37 @@ function buildGasHob(x, top) {
 
 const flatDuctY = () => KITCHEN_SET.wallBottom + KITCHEN_SET.wallHeight + 0.005 + FLAT_DUCT.height / 2;
 
-// купольная вытяжка и воздуховод; outX — стена с дверью, backZ — плоскость стены гарнитура
-function buildHood(x, outX, backZ, duct) {
+/* Встраиваемая телескопическая вытяжка в навесном шкафу 0.60. Низ шкафа на высоте низа обычной
+   вытяжки, 0.75 от столешницы: ниже над газом нельзя. Верх общий с другими навесными. Блок вытяжки
+   внутри у дна, снаружи видна выдвижная панель под дверцей. Воздуховод идёт внутри шкафа
+   через крышу к плоскому воздуховоду. Размеры блока типовые. */
+const HOOD_CABINET = { width: 0.60, visor: 0.04, pulled: 0.10 };   // pulled — на сколько выдвинута панель
+
+function buildHoodCabinet(x, backZ) {
+  const k = KITCHEN_SET;
+  const gap = 0.006;
+  const { width: w, visor, pulled } = HOOD_CABINET;
+  const bottom = k.counter + HOOD.gap;
+  const h = k.wallBottom + k.wallHeight - bottom;
+  const z = backZ + k.wallDepth / 2;
+  const front = backZ + k.wallDepth + 0.02;
+  const doorH = h - visor;
+  const doorY = bottom + visor + doorH / 2;
+  return [
+    ...shell(w, h, k.wallDepth, COLORS.caseBody, x, bottom + h / 2, z),
+    box(w - 0.04, 0.16, k.wallDepth - 0.04, COLORS.steelDark, x, bottom + 0.016 + 0.08, z),   // блок вытяжки
+    box(w - 0.04, visor - 0.004, 0.24, COLORS.steel, x, bottom + visor / 2, front - 0.12 + pulled),   // выдвижная панель
+    makeDoor({
+      title: 'шкаф с вытяжкой', hinge: 'right', x, y: doorY, front,
+      width: w - gap * 2, height: doorH - gap * 2, color: COLORS.caseFront,
+      extras: [box(w * 0.4, 0.016, 0.022, COLORS.handle, x, doorY - doorH / 2 + 0.06, front + 0.01)]
+    })
+  ];
+}
+
+// купольная вытяжка и воздуховод; outX — стена с дверью, backZ — плоскость стены гарнитура.
+// inCabinet — вытяжка встроена в шкаф (только с плоским воздуховодом)
+function buildHood(x, outX, backZ, duct, inCabinet) {
   const bottom = KITCHEN_SET.counter + HOOD.gap;
   const pipeZ = backZ + 0.16;
   const canopy = new THREE.Mesh(new THREE.CylinderGeometry(0.2, Math.SQRT1_2, 0.16, 4, 1), lambert(COLORS.steel, { flatShading: true }));
@@ -681,8 +713,7 @@ function buildHood(x, outX, backZ, duct) {
     const z = backZ + FLAT_DUCT.gap + FLAT_DUCT.depth / 2;
     const end = outX + FLAT_DUCT.gap + FLAT_DUCT.depth;   // дальше воздуховод вдоль стены с дверью
     return [
-      ...hood,
-      chimney(y + FLAT_DUCT.height / 2 + 0.005),
+      ...(inCabinet ? buildHoodCabinet(x, backZ) : [...hood, chimney(y + FLAT_DUCT.height / 2 + 0.005)]),
       box(x - end, FLAT_DUCT.height, FLAT_DUCT.depth, COLORS.duct, (x + end) / 2, y, z)
     ];
   }
@@ -937,7 +968,7 @@ function buildKitchenSet(item) {
     const top = k.counter;
 
     if (s.kind === 'cooker') {
-      parts.push(...buildHood(x, -w / 2, -d / 2, item.duct));
+      parts.push(...buildHood(x, -w / 2, -d / 2, item.duct, s.hoodCabinet));
     } else if (s.wallCorner) {
       // угловой навесной от угла, на остаток секции — обычный шкаф с одной дверцей
       const rest = s.width - s.wallCorner;
