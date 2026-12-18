@@ -223,7 +223,15 @@ const VARIANT_1 = [
     size: { width: TV.width, depth: TV.depth, height: TV.height } }
 ];
 
-const VARIANT_2 = [
+/* Вариант 2 — копия варианта 1 и навесные шкафы над секцией стиральной. В углу навесной угловой
+   шкаф 0.60 × 0.60 с фасадом под 45°; над угловым модулем у левой стены после него остаётся шкаф 0.30.
+   wallCorner — сторона углового навесного, wallCabinet — навесной шкаф над секцией стиральной. */
+const VARIANT_2 = VARIANT_1.map(item =>
+  item.kind === 'kitchenSet'
+    ? { ...item, sections: item.sections.map(s => s.kind === 'corner' ? { ...s, wallCorner: 0.60 } : s) }
+    : item.kind === 'washerUnit' ? { ...item, wallCabinet: true } : item);
+
+const VARIANT_3 = [
   ...COMMON_ITEMS,
   // вдоль всей левой стены, от угла до угла. Глубина и высоты типовые
   { kind: 'kitchenSet', label: 'Гарнитур 3.04 × 0.60', wall: 3, offset: 0,
@@ -245,12 +253,13 @@ const VARIANT_2 = [
     ] }
 ];
 
-/* Вариант 1: обычная дверь, открывается внутрь, петли со стороны правой стены (hinge: 'start').
+/* Варианты 1 и 2: обычная дверь, открывается внутрь, петли со стороны правой стены (hinge: 'start').
    Полотно 0.91 упирается в стол на 48°; с петлями со стороны гарнитура — на 46°.
-   Вариант 2: дверь-гармошка, собирается к правой стене; open — на какую долю открыта при загрузке. */
+   Вариант 3: дверь-гармошка, собирается к правой стене; open — на какую долю открыта при загрузке. */
 const VARIANTS = [
   { title: 'Вариант 1', door: { ...DOOR, swing: 'in', hinge: 'start' }, items: VARIANT_1 },
-  { title: 'Вариант 2', door: { ...DOOR, open: 0.5 }, items: VARIANT_2 }
+  { title: 'Вариант 2', door: { ...DOOR, swing: 'in', hinge: 'start' }, items: VARIANT_2 },
+  { title: 'Вариант 3', door: { ...DOOR, open: 0.5 }, items: VARIANT_3 }
 ];
 
 const COLORS = {
@@ -758,14 +767,75 @@ function buildRoundSink(x, top, backZ, dir) {
 
 /* Ниша стиральной у стены с дверью: столешница и боковина со стороны двери. Со стороны угла (+X)
    стенка ниши — глухой фасад углового модуля. По 2 см до стенок — гашение вибрации. */
-function buildWasherUnit({ size: { width: w, depth: d } }) {
+function buildWasherUnit({ size: { width: w, depth: d }, wallCabinet }) {
   const k = KITCHEN_SET;
   const { side } = WASHER_NICHE;
   const bodyH = k.counter - k.worktop;
-  return [
+  const parts = [
     box(w, k.worktop, d, COLORS.worktop, 0, k.counter - k.worktop / 2, 0),
     box(side, bodyH, d - 0.02, COLORS.caseBody, -w / 2 + side / 2, bodyH / 2, -0.01),
     ...buildWasher(side / 2, d, WASHER_NICHE.depth)
+  ];
+  // навесной шкаф на всю ширину секции, две дверцы с петлями по краям, как у шкафов левой стены
+  if (wallCabinet) {
+    const gap = 0.006;
+    const y = k.wallBottom + k.wallHeight / 2;
+    const front = -d / 2 + k.wallDepth + 0.02;
+    parts.push(...shell(w, k.wallHeight, k.wallDepth, COLORS.caseBody, 0, y, -d / 2 + k.wallDepth / 2, 1));
+    for (const i of [0, 1]) {
+      const x = (i - 0.5) * w / 2;
+      parts.push(makeDoor({
+        title: 'навесной шкаф', hinge: i ? 'right' : 'left', x, y, front,
+        width: w / 2 - gap * 2, height: k.wallHeight - gap * 2, color: COLORS.caseFront,
+        extras: [box(w / 2 * 0.4, 0.016, 0.022, COLORS.handle, x, k.wallBottom + 0.06, front + 0.01)]
+      }));
+    }
+  }
+  return parts;
+}
+
+/* Навесной угловой шкаф с фасадом под 45°. Координаты гарнитура: x0 — угол по длине гарнитура,
+   backZ — стена гарнитура. size — сторона по каждой стене, боковины глубиной как у навесных шкафов,
+   фасад соединяет их концы. Петли со стороны стены с дверью: открытая дверца уходит к стиральной,
+   а не к мойке. */
+function buildCornerWallCabinet(x0, backZ, size) {
+  const k = KITCHEN_SET;
+  const t = 0.016;
+  const D = k.wallDepth;
+  const h = k.wallHeight;
+  const y = k.wallBottom + h / 2;
+  // a — вдоль гарнитура от угла, b — от его стены
+  const panel = (wa, wb, a, b) => box(wa, h, wb, COLORS.caseBody, x0 + a, y, backZ + b);
+
+  // дно, полка и крышка — пятиугольник: квадрат size × size без срезанного угла
+  const outline = new THREE.Shape([[0, 0], [size, 0], [size, D], [D, size], [0, size]].map(([a, b]) => new THREE.Vector2(a, b)));
+  const slab = top => {
+    const geometry = new THREE.ExtrudeGeometry(outline, { depth: t, bevelEnabled: false });
+    geometry.rotateX(Math.PI / 2);   // (a, b) ложится в (x, z), толщина уходит вниз
+    const m = new THREE.Mesh(geometry, lambert(COLORS.caseBody));
+    m.position.set(x0, top, backZ);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return m;
+  };
+
+  const width = (size - D) * Math.SQRT2 - 0.04;
+  const front = new THREE.Group();
+  front.position.set(x0 + (size + D) / 2, y, backZ + (size + D) / 2);
+  front.rotation.y = Math.PI / 4;   // лицо смотрит из угла в комнату
+  front.add(makeDoor({
+    title: 'навесной угловой шкаф', hinge: 'left', x: 0, y: 0, front: 0.02,
+    width, height: h - 0.012, color: COLORS.caseFront,
+    extras: [box(width * 0.4, 0.016, 0.022, COLORS.handle, 0, -h / 2 + 0.06, 0.03)]
+  }));
+
+  return [
+    panel(size, t, size / 2, t / 2),                        // задняя по стене гарнитура
+    panel(t, size - t, t / 2, t + (size - t) / 2),          // задняя по стене с дверью
+    panel(t, D - t, size - t / 2, t + (D - t) / 2),         // боковина у шкафов гарнитура
+    panel(D - t, t, t + (D - t) / 2, size - t / 2),         // боковина у шкафа над стиральной
+    slab(k.wallBottom + t), slab(y + t / 2), slab(k.wallBottom + h),
+    front
   ];
 }
 
@@ -866,6 +936,15 @@ function buildKitchenSet(item) {
 
     if (s.kind === 'cooker') {
       parts.push(...buildHood(x, -w / 2, -d / 2, item.duct));
+    } else if (s.wallCorner) {
+      // угловой навесной от угла, на остаток секции — обычный шкаф с одной дверцей
+      const rest = s.width - s.wallCorner;
+      const rx = x + s.width / 2 - rest / 2;
+      parts.push(
+        ...buildCornerWallCabinet(x - s.width / 2, -d / 2, s.wallCorner),
+        ...shell(rest, k.wallHeight, k.wallDepth, COLORS.caseBody, rx, wallY, wallZ, 1)
+      );
+      addDoors({ width: rest, hinge: 'right' }, 'навесной шкаф', rx, wallY, k.wallHeight, wallFront, k.wallBottom + 0.06);
     } else {
       // с полкой шкаф вдвое ниже, верх у всех общий
       const height = s.shelf ? k.wallHeight / 2 : k.wallHeight;
