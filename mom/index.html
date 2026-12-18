@@ -349,6 +349,7 @@ scene.add(grid);
 
 /* ----------------------------- подписи ---------------------------- */
 const labels = new THREE.Group();
+labels.visible = false;   // по умолчанию подписи выключены
 scene.add(labels);
 
 function addLabel(text, x, y, z) {
@@ -1342,7 +1343,7 @@ $('btn-reset').addEventListener('click', () => { userMovedCamera = false; defaul
 $('btn-top').addEventListener('click', () => { userMovedCamera = true; topView(); });
 for (const [id, object] of [['btn-grid', grid], ['btn-labels', labels]]) {
   const btn = $(id);
-  btn.setAttribute('aria-pressed', 'true');
+  btn.setAttribute('aria-pressed', String(object.visible));
   btn.addEventListener('click', () => {
     object.visible = !object.visible;
     btn.setAttribute('aria-pressed', String(object.visible));
