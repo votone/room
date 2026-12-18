@@ -31,14 +31,14 @@
   }
   canvas { display: block; touch-action: none; }
 
-  #hud, #toolbar {
-    position: fixed;
+  #hud, #tabs, #toolbar {
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 8px;
     backdrop-filter: blur(6px);
   }
   #hud {
+    position: fixed;
     top: max(12px, env(safe-area-inset-top));
     left: max(12px, env(safe-area-inset-left));
     padding: 10px 12px;
@@ -52,16 +52,24 @@
   #hud #hud-hits { margin-bottom: 6px; color: #c0392b; }
   #hud-hits[hidden] { display: none; }
 
-  #toolbar {
+  #controls {
+    position: fixed;
     bottom: max(12px, env(safe-area-inset-bottom));
     left: 50%;
     transform: translateX(-50%);
     width: max-content;           /* иначе fixed + left:50% ужимает панель до половины экрана */
     max-width: calc(100vw - 16px);
     display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  #tabs, #toolbar {
+    display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 6px;
+    max-width: 100%;
     padding: 6px;
   }
   button {
@@ -81,7 +89,7 @@
 
   @media (max-width: 560px) {
     body { font-size: 13px; }
-    #toolbar { gap: 4px; padding: 5px; }
+    #tabs, #toolbar { gap: 4px; padding: 5px; }
     button { padding: 8px 10px; }
   }
 </style>
@@ -96,16 +104,19 @@
     <dt>Площадь</dt><dd id="hud-area">—</dd>
   </dl>
   <p id="hud-hits" hidden></p>
-  <p>Клик по двери или дверце — открыть и закрыть. Если дверца что-то задевает, останавливается и краснеет.</p>
+  <p><span id="hud-door"></span> Если дверца что-то задевает, останавливается и краснеет.</p>
   <p>Клик по столу — рассадка гостей и обратно.</p>
   <p id="hud-hint">Левая кнопка — поворот, колесо — масштаб, правая кнопка — сдвиг. Ближние стены скрываются автоматически.</p>
 </details>
 
+<div id="controls">
+<div id="tabs"></div>
 <div id="toolbar">
   <button id="btn-reset">Сброс</button>
   <button id="btn-top">Сверху</button>
   <button id="btn-grid">Сетка</button>
   <button id="btn-labels">Подписи</button>
+</div>
 </div>
 
 <script type="importmap">
@@ -139,17 +150,14 @@ const ROOM = {
   ]
 };
 
-/* Проёмы по номеру стены, offset — от её начала по ходу обхода.
-   Дверь — гармошка, собирается к правой стене; open — на какую долю открыта при загрузке.
+/* Проёмы по номеру стены, offset — от её начала по ходу обхода. Дверь у каждого варианта своя.
    Не мерили: высота двери, подоконник и высота окна. */
-const OPENINGS = {
-  0: [{ kind: 'window', label: 'Окно 1.43', offset: 0.70, width: 1.43, height: 1.40, sill: 0.80 }],
-  2: [{ kind: 'door', label: 'Дверь 0.96', offset: 0.28, width: 0.96, height: 2.00, sill: 0, open: 0.5 }]
-};
+const WINDOW = { kind: 'window', label: 'Окно 1.43', offset: 0.70, width: 1.43, height: 1.40, sill: 0.80 };
+const DOOR = { kind: 'door', label: 'Дверь 0.96', offset: 0.28, width: 0.96, height: 2.00, sill: 0 };
 
 /* Вещи стоят задней стороной к стене wall, offset — от начала стены до ближнего края.
    width — вдоль стены, depth — от стены, away — отступ от стены, y — высота над полом. Высоты не мерили, взяты типовые. */
-const ITEMS = [
+const COMMON_ITEMS = [
   // справа от окна: 0.06 от проёма, 0.04 от правой стены. На рисунке стоял у двери: wall 2, offset 1.24.
   // Ручка со стороны окна, петли у стены — сторону петель не проверяли
   { kind: 'fridge', label: 'Холодильник 0.60 × 0.63', wall: 0, offset: 2.19, handle: 'left',
@@ -167,7 +175,55 @@ const ITEMS = [
     { offset: 1.98, guest: { offset: 1.98, away: 1.29 } },
     { offset: 1.38, y: 0.10, inset: 0.05, guest: { offset: 0.85, away: 0.71, y: 0 } },   // торец у холодильника
     { offset: 1.98, y: 0.10, inset: 0.05, guest: { offset: 2.51, away: 0.46, y: 0 } }    // торец у двери, ближе к стене
-  ].map(place => ({ kind: 'stool', wall: 1, away: 0.52, size: { width: 0.34, depth: 0.34, height: 0.45 }, ...place })),
+  ].map(place => ({ kind: 'stool', wall: 1, away: 0.52, size: { width: 0.34, depth: 0.34, height: 0.45 }, ...place }))
+];
+
+/* Вариант 1. Гарнитур буквой Г: левая стена и ниша стиральной у стены с дверью. В углу угловой
+   модуль 0.90 вдоль левой стены: 0.60 глухие, за ними стиральная, и дверца 0.30. Внутри без
+   перегородки, угол доступен через дверцу. На нём круглая мойка с крылом: крыло в углу, чаша над дверцей.
+   Над стиральной нет шкафов. Телевизор над столом. */
+const CORNER = { size: 0.90, door: 0.30 };
+// машина 0.60 × 0.45, по 2 см с боков, чтобы корпус не передавал вибрацию; сзади 0.13 под шланги.
+// Со стороны угла стенка ниши — глухой фасад углового модуля, со стороны двери — боковина
+const WASHER_NICHE = { machine: 0.60, depth: 0.45, gap: 0.02, side: 0.016 };
+const WASHER_UNIT_WIDTH = WASHER_NICHE.machine + WASHER_NICHE.gap * 2 + WASHER_NICHE.side;   // 0.656
+const WASHER_UNIT_OFFSET = 2.83 - 0.60 - WASHER_UNIT_WIDTH;   // от правого угла стены с дверью; 0.60 — глубина гарнитура у левой стены
+/* Плоский воздуховод 220 × 90: сечение 198 см² против 177 у круглого Ø150, поэтому тягу не теряет.
+   Стоит на ребре, широкой стороной к стене: высота 0.22, от стены 0.09. На навесных шкафах до угла,
+   дальше по стене с дверью над дверью до угла у правой стены.
+   gap — зазор до стены, outlet — от правой стены до конца воздуховода, это середина решётки */
+const FLAT_DUCT = { height: 0.22, depth: 0.09, gap: 0.01, outlet: 0.17 };
+// 32″, размеры типовые. Над серединой стола, низ выше головы сидящего спиной к стене
+const TV = { width: 0.72, height: 0.43, depth: 0.06, bottom: 1.40 };
+
+const VARIANT_1 = [
+  ...COMMON_ITEMS,
+  { kind: 'kitchenSet', label: 'Гарнитур 3.04 × 0.60', wall: 3, offset: 0,
+    size: { width: 3.04, depth: 0.60, height: 2.17 },
+    /* От угла у двери к окну: угловой с мойкой 0.90, посудомойка 0.45 рядом с мойкой, плита 0.60,
+       шкаф 0.45, шкаф 0.60 с полкой под микроволновку на месте стиральной. Сумма 3.00, остаток 0.04 —
+       планка у окна. duct: 'flat' — плоский воздуховод по верху шкафов в угол, дальше ventDuct. */
+    filler: 0,
+    duct: 'flat',
+    sections: [
+      // bowl — центр чаши от угла: чаша Ø0.40 целиком над модулем, посудомойке не мешает; крыло к углу
+      { kind: 'corner', label: 'Угловой 0.90 с мойкой', width: CORNER.size, bowl: 0.68 },
+      { kind: 'dishwasher', label: 'Посудомойка 0.45', width: 0.45, hinge: 'right' },
+      { kind: 'cooker', label: 'Газовая 0.60', width: 0.60 },
+      { kind: 'cabinet', label: 'Шкаф 0.45', width: 0.45, hinge: 'right' },
+      { kind: 'cabinet', label: 'Шкаф 0.60', width: 0.60, hinge: 'right', shelf: true }
+    ] },
+  { kind: 'washerUnit', label: 'Стиральная, ниша 0.64', wall: 2, offset: WASHER_UNIT_OFFSET,
+    size: { width: WASHER_UNIT_WIDTH, depth: 0.60, height: 0.90 } },
+  // от вентвыхода у правой стены до воздуховода на левых шкафах; высоту задаёт buildVentDuct
+  { kind: 'ventDuct', wall: 2, offset: FLAT_DUCT.outlet, away: FLAT_DUCT.gap,
+    size: { width: 2.83 - FLAT_DUCT.outlet - FLAT_DUCT.gap, depth: FLAT_DUCT.depth, height: FLAT_DUCT.height } },
+  { kind: 'tv', label: 'Телевизор 32″', wall: 1, offset: 1.25 + 1.20 / 2 - TV.width / 2, away: 0.03, y: TV.bottom,
+    size: { width: TV.width, depth: TV.depth, height: TV.height } }
+];
+
+const VARIANT_2 = [
+  ...COMMON_ITEMS,
   // вдоль всей левой стены, от угла до угла. Глубина и высоты типовые
   { kind: 'kitchenSet', label: 'Гарнитур 3.04 × 0.60', wall: 3, offset: 0,
     size: { width: 3.04, depth: 0.60, height: 2.17 },   // высота — до верха навесных шкафов
@@ -188,6 +244,14 @@ const ITEMS = [
     ] }
 ];
 
+/* Вариант 1: обычная дверь, открывается внутрь, петли со стороны правой стены (hinge: 'start').
+   Полотно 0.91 упирается в стол на 48°; с петлями со стороны гарнитура — на 46°.
+   Вариант 2: дверь-гармошка, собирается к правой стене; open — на какую долю открыта при загрузке. */
+const VARIANTS = [
+  { title: 'Вариант 1', door: { ...DOOR, swing: 'in', hinge: 'start' }, items: VARIANT_1 },
+  { title: 'Вариант 2', door: { ...DOOR, open: 0.5 }, items: VARIANT_2 }
+];
+
 const COLORS = {
   tableTop: 0xa97c50, tableLeg: 0x6f7378, chair: 0x8a6a4b, stool: 0xd6b07e,
   floor: 0xd8cbb6, wall: 0xf2f0ec, wallEdge: 0x9aa3ad, glass: 0x9fc6e8, frame: 0xb0b6bd,
@@ -195,7 +259,7 @@ const COLORS = {
   fridge: 0xe4e7ea, fridgeDoor: 0xf2f4f5,
   caseBody: 0xb79a76, caseFront: 0xcbb08a, worktop: 0x8f8a82, plinth: 0x55595e,
   steel: 0xc3c9ce, steelDark: 0x8b9299, blackGlass: 0x1f2327, castIron: 0x2a2d30,
-  duct: 0xd9dde1, washer: 0xf2f4f5, washerPanel: 0xd5dadf, washerRim: 0xaab1b8, washerGlass: 0x4a5661
+  duct: 0xd9dde1, tv: 0x16191c, tvScreen: 0x2b333b, washer: 0xf2f4f5, washerPanel: 0xd5dadf, washerRim: 0xaab1b8, washerGlass: 0x4a5661
 };
 
 /* ------------------------------ контур ---------------------------- */
@@ -375,11 +439,31 @@ function moveFolding(seconds) {
   folding.pose(folding.value);
 }
 
+/* Распашная дверь: полотно между стойками коробки, посередине толщины стены.
+   hinge: 'start' — петли у начала проёма по ходу обхода; swing: 'out' — открывается наружу. */
+function buildSwingDoor(o, t) {
+  const frame = 0.025;   // половина стойки коробки из frameBars
+  const width = o.width - frame * 2;
+  const height = o.height - frame - 0.01;
+  const x = o.offset + o.width / 2;
+  const y = 0.01 + height / 2;
+  const thickness = 0.04;
+  const front = -t / 2 + thickness / 2;
+  const free = o.hinge === 'start' ? 1 : -1;   // сторона ручки от середины полотна
+  const handle = z => box(0.12, 0.02, 0.03, COLORS.handle, x + free * (width / 2 - 0.09), 1.0, z);
+  return makeDoor({
+    title: 'дверь', hinge: o.hinge === 'start' ? 'left' : 'right', reverse: o.swing === 'out',
+    x, y, front, width, height, thickness, color: COLORS.door,
+    extras: [handle(front + 0.02), handle(front - thickness - 0.02)]
+  });
+}
+
 const wallMaterial = lambert(COLORS.wall, { side: THREE.DoubleSide });
 
+function buildWalls(door, parent) {
 walls.forEach((w, i) => {
   const t = ROOM.wallThickness;
-  const openings = OPENINGS[i] || [];
+  const openings = { 0: [WINDOW], 2: [door] }[i] || [];
 
   // все углы комнаты внешние: стена продлена на толщину, чтобы снаружи не было щели
   const shape = new THREE.Shape();
@@ -420,14 +504,14 @@ walls.forEach((w, i) => {
     }
     if (o.kind === 'door') {
       solid.add(...frameBars(o, t));
-      group.add(buildFoldingDoor(o, t));
+      group.add(o.swing ? buildSwingDoor(o, t) : buildFoldingDoor(o, t));
     }
     const p = atWall(w, o.offset + o.width / 2, 0);
     addLabel(o.label, p.x, o.kind === 'window' ? o.sill + o.height / 2 : 0.05, p.y);
   }
   group.position.set(w.from.x, 0, w.from.y);
   group.rotation.y = Math.atan2(w.inward.x, w.inward.y);
-  scene.add(group);
+  parent.add(group);
 
   group.userData.title = 'стена';
   w.group = group;
@@ -440,6 +524,7 @@ walls.forEach((w, i) => {
   const p = atWall(w, w.length / 2, -0.35);
   addLabel(w.length.toFixed(2), p.x, 0.05, p.y);
 });
+}
 
 /* ------------------------------ вещи ------------------------------ */
 /* Дверца на петлях. x, y — центр полотна, front — плоскость фасада (лицо смотрит в +Z).
@@ -449,19 +534,20 @@ walls.forEach((w, i) => {
 const doors = [];
 const SLIDE = 0.40;   // выдвижение ящика
 
-function makeDoor({ title, hinge, x, y, front, width, height, thickness = 0.02, color, panel, extras = [] }) {
+// reverse — открывается от лица назад, за плоскость фасада (входная дверь наружу)
+function makeDoor({ title, hinge, reverse = false, x, y, front, width, height, thickness = 0.02, color, panel, extras = [] }) {
   const pivot = new THREE.Group();
   pivot.position.set(
     x + (hinge === 'left' ? -width / 2 : hinge === 'right' ? width / 2 : 0),
     hinge === 'down' ? y - height / 2 : y,
-    front
+    reverse ? front - thickness : front   // ось — по ребру той грани, в сторону которой открывается
   );
   const leaf = panel || box(width, height, thickness, color, x, y, front - thickness / 2);
   for (const part of [leaf, ...extras]) {
     part.position.sub(pivot.position);
     pivot.add(part);
   }
-  const door = { title, hinge, pivot, front, open: false, progress: 0, hit: null };
+  const door = { title, hinge, reverse, pivot, front, open: false, progress: 0, hit: null };
   pivot.userData.door = door;
   pivot.userData.title = title;
   doors.push(door);
@@ -469,7 +555,7 @@ function makeDoor({ title, hinge, x, y, front, width, height, thickness = 0.02, 
 }
 
 function poseDoor(door, progress) {
-  const angle = progress * Math.PI / 2;
+  const angle = progress * Math.PI / 2 * (door.reverse ? -1 : 1);
   if (door.hinge === 'left') door.pivot.rotation.y = -angle;
   if (door.hinge === 'right') door.pivot.rotation.y = angle;
   if (door.hinge === 'down') door.pivot.rotation.x = angle;
@@ -560,8 +646,10 @@ function buildGasHob(x, top) {
   return parts;
 }
 
+const flatDuctY = () => KITCHEN_SET.wallBottom + KITCHEN_SET.wallHeight + 0.005 + FLAT_DUCT.height / 2;
+
 // купольная вытяжка и воздуховод; outX — стена с дверью, backZ — плоскость стены гарнитура
-function buildHood(x, outX, backZ) {
+function buildHood(x, outX, backZ, duct) {
   const bottom = KITCHEN_SET.counter + HOOD.gap;
   const pipeZ = backZ + 0.16;
   const canopy = new THREE.Mesh(new THREE.CylinderGeometry(0.2, Math.SQRT1_2, 0.16, 4, 1), lambert(COLORS.steel, { flatShading: true }));
@@ -569,8 +657,25 @@ function buildHood(x, outX, backZ) {
   canopy.geometry.scale(HOOD.width, 1, HOOD.depth);
   canopy.position.set(x, bottom + 0.05 + 0.08, backZ + HOOD.depth / 2);
   canopy.castShadow = true;
-
   const chimneyBottom = bottom + 0.12;
+  const hood = [
+    box(HOOD.width, 0.05, HOOD.depth, COLORS.steel, x, bottom + 0.025, backZ + HOOD.depth / 2),
+    box(HOOD.width - 0.08, 0.004, HOOD.depth - 0.08, COLORS.steelDark, x, bottom - 0.002, backZ + HOOD.depth / 2),
+    canopy
+  ];
+  const chimney = top => box(0.22, top - chimneyBottom, 0.26, COLORS.steel, x, (top + chimneyBottom) / 2, backZ + 0.13);
+
+  if (duct === 'flat') {
+    const y = flatDuctY();
+    const z = backZ + FLAT_DUCT.gap + FLAT_DUCT.depth / 2;
+    const end = outX + FLAT_DUCT.gap + FLAT_DUCT.depth;   // дальше воздуховод вдоль стены с дверью
+    return [
+      ...hood,
+      chimney(y + FLAT_DUCT.height / 2 + 0.005),
+      box(x - end, FLAT_DUCT.height, FLAT_DUCT.depth, COLORS.duct, (x + end) / 2, y, z)
+    ];
+  }
+
   const chimneyTop = HOOD.ductY + HOOD.ductRadius;
   const cornerX = outX + HOOD.ductRadius + 0.035;   // вдоль стены с дверью труба идёт с зазором
   const outletZ = backZ + HOOD.outlet;
@@ -586,10 +691,8 @@ function buildHood(x, outX, backZ) {
     return m;
   };
   return [
-    box(HOOD.width, 0.05, HOOD.depth, COLORS.steel, x, bottom + 0.025, backZ + HOOD.depth / 2),
-    box(HOOD.width - 0.08, 0.004, HOOD.depth - 0.08, COLORS.steelDark, x, bottom - 0.002, backZ + HOOD.depth / 2),
-    canopy,
-    box(0.22, chimneyTop - chimneyBottom, 0.26, COLORS.steel, x, (chimneyTop + chimneyBottom) / 2, backZ + 0.13),
+    ...hood,
+    chimney(chimneyTop),
     pipe(x, pipeZ, cornerX, pipeZ),
     elbow(pipeZ),
     pipe(cornerX, pipeZ, cornerX, outletZ),
@@ -599,8 +702,9 @@ function buildHood(x, outX, backZ) {
   ];
 }
 
-// отдельностоящая машина под столешницей, люк вперёд; высота 0.85 под просветом 0.86
-function buildWasher(x, d) {
+// отдельностоящая машина под столешницей, люк вперёд; высота 0.85 под просветом 0.86.
+// Фасад в 2 см от края столешницы, depth — глубина корпуса, за ним место под шланги
+function buildWasher(x, d, depth = d - 0.04) {
   const w = 0.595;
   const h = 0.85;
   const front = d / 2 - 0.02;
@@ -610,7 +714,7 @@ function buildWasher(x, d) {
     return m;
   };
   return [
-    box(w, h, d - 0.04, COLORS.washer, x, h / 2, 0),
+    box(w, h, depth, COLORS.washer, x, h / 2, front - depth / 2),
     box(w - 0.02, 0.11, 0.006, COLORS.washerPanel, x, h - 0.07, front + 0.003),
     box(0.16, 0.07, 0.008, COLORS.washer, x - 0.19, h - 0.07, front + 0.005),   // лоток
     disc(0.16, COLORS.blackGlass, front - 0.008),   // барабан за люком
@@ -618,6 +722,71 @@ function buildWasher(x, d) {
       title: 'люк стиральной', hinge: 'left', x, y: 0.42, front: front + 0.022, width: 0.40, height: 0.40,
       panel: disc(0.20, COLORS.washerRim, front + 0.012), extras: [disc(0.15, COLORS.washerGlass, front + 0.016)]
     })
+  ];
+}
+
+/* Круглая врезная мойка с крылом, 0.78 × 0.50, чаша Ø0.40 — типовой размер. x — центр чаши,
+   dir — куда уходит крыло (+1 к +X), оно служит сушкой. Кран за чашей, излив до её середины. */
+const ROUND_SINK = { length: 0.78, deck: 0.25, bowl: 0.20, wing: 0.42, z: 0.02 };
+
+function buildRoundSink(x, top, backZ, dir) {
+  const { length, deck, bowl, wing, z } = ROUND_SINK;
+  const wingFrom = x + dir * (length - deck);   // дальний край крыла
+  const wingTo = x + dir * 0.10;                // крыло заходит под круг деки
+  const disc = (radius, height, color, y) => cylinder(radius, height, color, x, y, z);
+  const tapZ = backZ + 0.03;
+  const spout = cylinder(0.011, z - tapZ, COLORS.steel, x, top + 0.31, (z + tapZ) / 2);
+  spout.rotation.x = Math.PI / 2;
+  const parts = [
+    disc(deck, 0.006, COLORS.steel, top + 0.003),
+    box(Math.abs(wingTo - wingFrom), 0.006, wing, COLORS.steel, (wingFrom + wingTo) / 2, top + 0.003, z),
+    disc(bowl, 0.004, COLORS.steelDark, top + 0.008),   // чаша
+    disc(0.025, 0.004, COLORS.blackGlass, top + 0.011), // слив
+    cylinder(0.02, 0.31, COLORS.steel, x, top + 0.155, tapZ),   // кран
+    spout,
+    cylinder(0.011, 0.05, COLORS.steel, x, top + 0.285, z),
+    box(0.014, 0.014, 0.08, COLORS.steel, x + 0.035, top + 0.12, tapZ + 0.03)   // рычаг
+  ];
+  // рёбра сушки поперёк крыла
+  for (let i = 0; i < 6; i++) {
+    const rx = wingFrom - dir * 0.05 - dir * i * (Math.abs(wingTo - wingFrom) - 0.12) / 5;
+    parts.push(box(0.012, 0.003, wing - 0.10, COLORS.steelDark, rx, top + 0.007, z));
+  }
+  return parts;
+}
+
+/* Ниша стиральной у стены с дверью: столешница и боковина со стороны двери. Со стороны угла (+X)
+   стенка ниши — глухой фасад углового модуля. По 2 см до стенок — гашение вибрации. */
+function buildWasherUnit({ size: { width: w, depth: d } }) {
+  const k = KITCHEN_SET;
+  const { side } = WASHER_NICHE;
+  const bodyH = k.counter - k.worktop;
+  return [
+    box(w, k.worktop, d, COLORS.worktop, 0, k.counter - k.worktop / 2, 0),
+    box(side, bodyH, d - 0.02, COLORS.caseBody, -w / 2 + side / 2, bodyH / 2, -0.01),
+    ...buildWasher(side / 2, d, WASHER_NICHE.depth)
+  ];
+}
+
+/* Воздуховод вдоль стены с дверью, над дверью. Начало (-X) — у правой стены, на середине решётки
+   вентвыхода; конец стыкуется с воздуховодом на шкафах левой стены. */
+function buildVentDuct({ size: { width: w, depth: d, height: h }, away }) {
+  const y = flatDuctY();
+  const wallZ = -d / 2 - away;
+  const grille = { width: 0.30, height: 0.30, thickness: 0.012 };
+  return [
+    box(w, h, d, COLORS.duct, 0, y, 0),
+    box(grille.width, grille.height, grille.thickness, COLORS.steelDark,
+      -w / 2, y, wallZ + grille.thickness / 2)
+  ];
+}
+
+// телевизор на плоском кронштейне
+function buildTV({ size: { width: w, depth: d, height: h } }) {
+  return [
+    box(w, h, d, COLORS.tv, 0, h / 2, 0),
+    box(w - 0.02, h - 0.02, 0.004, COLORS.tvScreen, 0, h / 2, d / 2 + 0.002),
+    box(0.20, 0.20, 0.03, COLORS.steelDark, 0, h / 2, -d / 2 - 0.015)
   ];
 }
 
@@ -667,6 +836,7 @@ function buildKitchenSet(item) {
   // доборные планки у стен
   const rest = w - item.filler - item.sections.reduce((sum, s) => sum + s.width, 0);
   for (const [x, width] of [[-w / 2 + item.filler / 2, item.filler], [w / 2 - rest / 2, rest]]) {
+    if (width < 0.001) continue;
     parts.push(
       plinth(x, width),
       box(width, bodyH, bodyD, COLORS.caseBody, x, bodyY, -0.01),
@@ -694,7 +864,7 @@ function buildKitchenSet(item) {
     const top = k.counter;
 
     if (s.kind === 'cooker') {
-      parts.push(...buildHood(x, -w / 2, -d / 2));
+      parts.push(...buildHood(x, -w / 2, -d / 2, item.duct));
     } else {
       // с полкой шкаф вдвое ниже, верх у всех общий
       const height = s.shelf ? k.wallHeight / 2 : k.wallHeight;
@@ -715,6 +885,25 @@ function buildKitchenSet(item) {
       return;
     }
     parts.push(plinth(x, s.width));
+
+    /* Угловой модуль: корпус на всю ширину без перегородки. У угла глухой фасад, он же стенка ниши
+       стиральной; дверца 0.30 у посудомойки, петли с её стороны. Под чашей нет полки: там сифон. */
+    if (s.kind === 'corner') {
+      const doorW = CORNER.door;
+      const doorX = x + s.width / 2 - doorW / 2;
+      const blindW = s.width - doorW;
+      parts.push(
+        ...shell(s.width, bodyH, bodyD, COLORS.caseBody, x, bodyY, -0.01, 0),
+        box(blindW, bodyH, 0.018, COLORS.caseBody, x - s.width / 2 + blindW / 2, bodyY, front - 0.009),
+        ...buildRoundSink(x - s.width / 2 + s.bowl, top, -d / 2, -1),
+        makeDoor({
+          title: 'угловой шкаф', hinge: 'right', x: doorX, y: bodyY, front,
+          width: doorW - gap * 2, height: bodyH - gap * 2, color: COLORS.caseFront,
+          extras: [box(0.016, doorW * 0.4, 0.022, COLORS.handle, doorX - doorW / 2 + 0.05, k.plinth + bodyH - 0.20, front + 0.01)]
+        })
+      );
+      return;
+    }
 
     if (s.kind === 'cooker') {
       // духовой шкаф 0.595 высотой под столешницей: панель управления и откидная дверца; под ним ящик
@@ -793,15 +982,17 @@ function buildStool({ size: { width: w, depth: d, height: h }, inset = 0.015 }) 
 }
 
 const builders = {
-  fridge: buildFridge, kitchenSet: buildKitchenSet,
+  fridge: buildFridge, kitchenSet: buildKitchenSet, washerUnit: buildWasherUnit, ventDuct: buildVentDuct, tv: buildTV,
   table: buildTable, chair: buildChair, stool: buildStool
 };
 
-const TITLES = { fridge: 'холодильник', table: 'стол', chair: 'стул', stool: 'табуретка', kitchenSet: 'гарнитур' };
+const TITLES = { fridge: 'холодильник', table: 'стол', chair: 'стул', stool: 'табуретка', kitchenSet: 'гарнитур',
+  washerUnit: 'секция стиральной', ventDuct: 'воздуховод', tv: 'телевизор' };
 const itemGroups = [];
 const movable = [];   // вещи, у которых есть место при гостях
 
-for (const item of ITEMS) {
+function buildItems(items, parent) {
+for (const item of items) {
   const w = walls[item.wall];
   const place = ({ offset, away = 0, y = 0 }) => {
     const q = atWall(w, offset + item.size.width / 2, away + item.size.depth / 2);
@@ -812,8 +1003,8 @@ for (const item of ITEMS) {
   g.add(...builders[item.kind](item));
   g.position.copy(p);
   g.rotation.y = Math.atan2(w.inward.x, w.inward.y);
-  scene.add(g);
-  const label = item.label && addLabel(item.label, p.x, item.size.height + 0.15, p.z);
+  parent.add(g);
+  const label = item.label && addLabel(item.label, p.x, p.y + item.size.height + 0.15, p.z);
   g.userData.title = TITLES[item.kind];
   itemGroups.push(g);
   if (item.guest) {
@@ -823,8 +1014,10 @@ for (const item of ITEMS) {
 
   // подписи секций — у фасада нижних шкафов
   if (item.sections) {
-    const out = atWall(w, item.offset + 0.1, HOOD.outlet);
-    addLabel('Вентвыход', out.x, HOOD.ductY + 0.2, out.y);
+    const out = item.duct === 'flat'
+      ? atWall(walls[2], FLAT_DUCT.outlet, FLAT_DUCT.gap + FLAT_DUCT.depth / 2)
+      : atWall(w, item.offset + 0.1, HOOD.outlet);
+    addLabel('Вентвыход', out.x, item.duct === 'flat' ? flatDuctY() + 0.25 : HOOD.ductY + 0.2, out.y);
     sectionCenters(item).forEach((x, i) => {
       const q = atWall(w, item.offset + item.size.width / 2 + x, item.size.depth + 0.05);
       addLabel(item.sections[i].label, q.x, 0.45, q.y);
@@ -832,6 +1025,7 @@ for (const item of ITEMS) {
       if (item.sections[i].kind === 'cooker') addLabel('Вытяжка', q.x, KITCHEN_SET.counter + HOOD.gap + 0.1, q.y);
     });
   }
+}
 }
 
 /* -------------------------- стол и дверцы ------------------------- */
@@ -861,10 +1055,6 @@ function ownerOf(object, key) {
 /* Касание дверцы: её детали против всех остальных — повёрнутые коробки по габаритам деталей.
    Запас 2 мм. То, чего дверца касается закрытой (свой корпус), не считается. */
 const solids = [];
-for (const root of [...walls.map(w => w.group), ...itemGroups]) {
-  root.traverse(o => { if (o.isMesh) solids.push(o); });
-}
-for (const mesh of solids) mesh.geometry.computeBoundingBox();
 
 function worldBox(mesh, shrink = 0) {
   mesh.updateWorldMatrix(true, false);
@@ -881,7 +1071,6 @@ function touched(door) {
     return own.some(part => part.intersectsOBB(other));
   });
 }
-for (const door of doors) door.ignore = new Set(touched(door));
 
 function markHit(door, mesh) {
   const title = mesh ? ownerOf(mesh, 'title').userData.title : null;
@@ -953,12 +1142,58 @@ renderer.domElement.addEventListener('pointerup', e => {
   const target = clickTarget(e);
   if (target === 'table') guests = !guests;
   else if (target) target.open = !target.open;
-  if (target === folding) folding.goal = folding.open ? 1 : 0;
+  if (target && target === folding) folding.goal = folding.open ? 1 : 0;
 });
 if (!isTouch) {
   renderer.domElement.addEventListener('pointermove', e => {
     if (!e.buttons) renderer.domElement.style.cursor = clickTarget(e) ? 'pointer' : '';
   });
+}
+
+/* ---------------------------- варианты ---------------------------- */
+// всё, что меняется от варианта к варианту: стены с дверью, вещи, подписи
+let content = null;
+
+function disposeTree(root) {
+  root.traverse(o => {
+    o.geometry?.dispose();
+    for (const m of [o.material].flat()) {
+      if (!m || m === wallMaterial) continue;
+      m.map?.dispose();
+      m.dispose();
+    }
+  });
+}
+
+function showVariant(index) {
+  if (content) {
+    scene.remove(content);
+    disposeTree(content);
+  }
+  disposeTree(labels);
+  labels.clear();
+  doors.length = 0;
+  solids.length = 0;
+  itemGroups.length = 0;
+  movable.length = 0;
+  folding = null;
+  guests = false;
+  guestProgress = 0;
+
+  content = new THREE.Group();
+  scene.add(content);
+  buildWalls(VARIANTS[index].door, content);
+  buildItems(VARIANTS[index].items, content);
+
+  content.traverse(o => { if (o.isMesh) solids.push(o); });
+  for (const mesh of solids) mesh.geometry.computeBoundingBox();
+  for (const door of doors) door.ignore = new Set(touched(door));
+
+  $('hud-hits').hidden = true;
+  $('hud-door').textContent = VARIANTS[index].door.swing
+    ? 'Клик по двери или дверце — открыть и закрыть.'
+    : 'Клик по двери-гармошке — открыть до конца, следующий — закрыть. Клик по дверце — открыть и закрыть.';
+  for (const [i, btn] of tabButtons.entries()) btn.setAttribute('aria-pressed', String(i === index));
 }
 
 /* ----------------------------- камера ----------------------------- */
@@ -1013,6 +1248,15 @@ if (isTouch) {
   $('hud-hint').textContent =
     'Один палец — поворот, два пальца — масштаб и сдвиг. Ближние стены скрываются автоматически.';
 }
+
+const tabButtons = VARIANTS.map((variant, i) => {
+  const btn = document.createElement('button');
+  btn.textContent = variant.title;
+  btn.addEventListener('click', () => showVariant(i));
+  $('tabs').appendChild(btn);
+  return btn;
+});
+showVariant(0);
 
 $('btn-reset').addEventListener('click', () => { userMovedCamera = false; defaultView(); });
 $('btn-top').addEventListener('click', () => { userMovedCamera = true; topView(); });
