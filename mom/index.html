@@ -750,7 +750,8 @@ function buildRoundSink(x, top, backZ, dir) {
   spout.rotation.x = Math.PI / 2;
   const parts = [
     disc(deck, 0.006, COLORS.steel, top + 0.003),
-    box(Math.abs(wingTo - wingFrom), 0.006, wing, COLORS.steel, (wingFrom + wingTo) / 2, top + 0.003, z),
+    // крыло на 2 мм ниже деки: верх в одной плоскости с ней даёт z-fighting под кругом деки
+    box(Math.abs(wingTo - wingFrom), 0.004, wing, COLORS.steel, (wingFrom + wingTo) / 2, top + 0.002, z),
     disc(bowl, 0.004, COLORS.steelDark, top + 0.008),   // чаша
     disc(0.025, 0.004, COLORS.blackGlass, top + 0.011), // слив
     cylinder(0.02, 0.31, COLORS.steel, x, top + 0.155, tapZ),   // кран
@@ -761,7 +762,7 @@ function buildRoundSink(x, top, backZ, dir) {
   // рёбра сушки поперёк крыла
   for (let i = 0; i < 6; i++) {
     const rx = wingFrom - dir * 0.05 - dir * i * (Math.abs(wingTo - wingFrom) - 0.12) / 5;
-    parts.push(box(0.012, 0.003, wing - 0.10, COLORS.steelDark, rx, top + 0.007, z));
+    parts.push(box(0.012, 0.0045, wing - 0.10, COLORS.steelDark, rx, top + 0.00625, z));   // от крыла до +8.5 мм
   }
   return parts;
 }
