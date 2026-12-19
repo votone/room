@@ -227,9 +227,36 @@ const VARIANT_1 = [
    шкаф 0.60 × 0.60 с фасадом под 45°; над угловым модулем у левой стены после него остаётся шкаф 0.30.
    Вытяжка встроена в навесной шкаф над плитой.
    wallCorner — сторона углового навесного, wallCabinet — навесной шкаф над секцией стиральной,
-   hoodCabinet — вытяжка в шкафу. */
+   hoodCabinet — вытяжка в шкафу.
+   Холодильник повёрнут: спиной к правой стене, боком к стене с окном. Петли со стороны окна,
+   открытая дверца встаёт вдоль стены с окном. Отступ 0.16: подоконник выступает на 0.13,
+   ручка открытой дверцы — на 0.02 за край корпуса, остаётся 0.01.
+   Стол 1.20 × 0.60: дальний от стены край и ножки там же, где у стола 0.80, — на 0.88 от стены.
+   Без гостей стол, стулья и стопки табуреток сдвинуты к холодильнику на TO_FRIDGE: стол с 0.955,
+   зазор до холодильника 0.195. Входная дверь открывается до стены: ось петель в 0.305 от правой стены
+   и в 3.07 от стены с окном, полотно 0.91, до угла стола 0.005.
+   При гостях стол только отъезжает от стены, до 0.43, вдоль стены не сдвигается. Входная дверь в это время
+   открыта до стены, закрывают её только при собранном столе: при гостях вещи не должны задевать открытую
+   дверь, а не всю её дугу. Расстояния вдоль правой стены — от стены с окном:
+   - стулья остаются под столом: 1.045–1.465 и 1.645–2.065;
+   - табуретки как в варианте 1: две вдоль дальнего края в 0.06 от него (на 1.09 от стены), 1.085 и 1.685,
+     и по одной у торцов в 0.06 от стола. У холодильника — 0.555–0.895, на 0.67 от стены (ручка морозилки
+     на 0.655), перед его дверцей: дверцу она перегораживает. У двери — 2.215–2.555, по середине торца
+     (0.56–0.90 от стены); открытое полотно там не дальше 0.19 от стены.
+   Телевизор сдвинут вместе со столом и висит над его серединой без гостей: 1.195–1.915. На прежнем месте
+   (до 2.21) открытая до стены дверь задевала его краем полотна. При гостях стол под ним же. */
+const TO_FRIDGE = 0.295;
 const VARIANT_2 = VARIANT_1.map(item =>
-  item.kind === 'kitchenSet'
+  item.kind === 'fridge' ? { ...item, wall: 1, offset: 0.16, handle: 'right' }
+  : item.kind === 'table' ? { ...item, label: 'Стол 1.20 × 0.60', offset: item.offset - TO_FRIDGE, away: item.away + 0.20,
+      size: { ...item.size, depth: 0.60 }, guest: { away: 0.43 } }
+  : item.kind === 'chair' ? { ...item, offset: item.offset - TO_FRIDGE }
+  // нижние в стопках — вдоль стола, верхние — к торцам: у холодильника и у двери
+  : item.kind === 'stool' ? { ...item, offset: item.offset - TO_FRIDGE,
+      guest: item.y ? { y: 0, ...(item.offset < 1.5 ? { offset: 0.555, away: 0.67 } : { offset: 2.215, away: 0.56 }) }
+        : { ...item.guest, offset: item.guest.offset - TO_FRIDGE, away: 1.09 } }
+  : item.kind === 'tv' ? { ...item, offset: item.offset - TO_FRIDGE }
+  : item.kind === 'kitchenSet'
     ? { ...item, sections: item.sections.map(s =>
         s.kind === 'corner' ? { ...s, wallCorner: 0.60 } : s.kind === 'cooker' ? { ...s, hoodCabinet: true } : s) }
     : item.kind === 'washerUnit' ? { ...item, wallCabinet: true } : item);
@@ -258,6 +285,7 @@ const VARIANT_3 = [
 
 /* Варианты 1 и 2: обычная дверь, открывается внутрь, петли со стороны правой стены (hinge: 'start').
    Полотно 0.91 упирается в стол на 48°; с петлями со стороны гарнитура — на 46°.
+   Если ничего не мешает, открывается до стены, около 107°: ручка останавливается в 3 мм от правой стены.
    Вариант 3: дверь-гармошка, собирается к правой стене; open — на какую долю открыта при загрузке. */
 const VARIANTS = [
   { title: 'Вариант 1', door: { ...DOOR, swing: 'in', hinge: 'start' }, items: VARIANT_1 },
@@ -455,18 +483,37 @@ function moveFolding(seconds) {
 
 /* Распашная дверь: полотно между стойками коробки, посередине толщины стены.
    hinge: 'start' — петли у начала проёма по ходу обхода; swing: 'out' — открывается наружу. */
-function buildSwingDoor(o, t) {
+// w — стена с дверью, prev — соседняя у её начала: до неё дверь открывается за 90°
+function buildSwingDoor(o, t, w, prev) {
   const frame = 0.025;   // половина стойки коробки из frameBars
   const width = o.width - frame * 2;
   const height = o.height - frame - 0.01;
   const x = o.offset + o.width / 2;
   const y = 0.01 + height / 2;
   const thickness = 0.04;
-  const front = -t / 2 + thickness / 2;
+  // внутрь: полотно вровень с лицом коробки (frameBars выступает из стены на 5 мм), петли на этой плоскости,
+  // иначе за 90° кромка у петель заходит в стойку коробки
+  const front = o.swing === 'in' ? 0.005 : -t / 2 + thickness / 2;
   const free = o.hinge === 'start' ? 1 : -1;   // сторона ручки от середины полотна
   const handle = z => box(0.12, 0.02, 0.03, COLORS.handle, x + free * (width / 2 - 0.09), 1.0, z);
+  /* Внутрь с петлями у правой стены: открывается дальше 90°, пока ручка или край полотна не подойдут
+     к стене на 3 мм. Стены сходятся не под прямым углом (89.2°), поэтому угол — по координатам стены prev.
+     Точки — от оси петель: (вдоль полотна, от его лица в комнату). */
+  let maxAngle = Math.PI / 2;
+  if (o.swing === 'in' && o.hinge === 'start') {
+    const reach = width - 0.09 + 0.06;
+    const points = [[reach, 0.035], [reach - 0.12, 0.035], [width, 0]];
+    const pivot = [x - width / 2, front];
+    const gap = a => Math.min(...points.map(([dx, dz]) => {
+      const u = pivot[0] + dx * Math.cos(a) - dz * Math.sin(a);
+      const v = pivot[1] + dx * Math.sin(a) + dz * Math.cos(a);
+      const q = w.from.clone().addScaledVector(w.dir, u).addScaledVector(w.inward, v);
+      return q.sub(prev.from).dot(prev.inward);
+    }));
+    while (maxAngle < Math.PI && gap(maxAngle + 0.001) > 0.003) maxAngle += 0.001;
+  }
   return makeDoor({
-    title: 'дверь', hinge: o.hinge === 'start' ? 'left' : 'right', reverse: o.swing === 'out',
+    title: 'дверь', hinge: o.hinge === 'start' ? 'left' : 'right', reverse: o.swing === 'out', maxAngle,
     x, y, front, width, height, thickness, color: COLORS.door,
     extras: [handle(front + 0.02), handle(front - thickness - 0.02)]
   });
@@ -476,6 +523,7 @@ const wallMaterial = lambert(COLORS.wall, { side: THREE.DoubleSide });
 
 function buildWalls(door, parent) {
 walls.forEach((w, i) => {
+  const prev = walls[(i + walls.length - 1) % walls.length];
   const t = ROOM.wallThickness;
   const openings = { 0: [WINDOW], 2: [door] }[i] || [];
 
@@ -518,7 +566,7 @@ walls.forEach((w, i) => {
     }
     if (o.kind === 'door') {
       solid.add(...frameBars(o, t));
-      group.add(o.swing ? buildSwingDoor(o, t) : buildFoldingDoor(o, t));
+      group.add(o.swing ? buildSwingDoor(o, t, w, prev) : buildFoldingDoor(o, t));
     }
     const p = atWall(w, o.offset + o.width / 2, 0);
     addLabel(o.label, p.x, o.kind === 'window' ? o.sill + o.height / 2 : 0.05, p.y);
@@ -548,8 +596,8 @@ walls.forEach((w, i) => {
 const doors = [];
 const SLIDE = 0.40;   // выдвижение ящика
 
-// reverse — открывается от лица назад, за плоскость фасада (входная дверь наружу)
-function makeDoor({ title, hinge, reverse = false, x, y, front, width, height, thickness = 0.02, color, panel, extras = [] }) {
+// reverse — открывается от лица назад, за плоскость фасада (входная дверь наружу); maxAngle — угол открытой
+function makeDoor({ title, hinge, reverse = false, maxAngle = Math.PI / 2, x, y, front, width, height, thickness = 0.02, color, panel, extras = [] }) {
   const pivot = new THREE.Group();
   pivot.position.set(
     x + (hinge === 'left' ? -width / 2 : hinge === 'right' ? width / 2 : 0),
@@ -561,7 +609,7 @@ function makeDoor({ title, hinge, reverse = false, x, y, front, width, height, t
     part.position.sub(pivot.position);
     pivot.add(part);
   }
-  const door = { title, hinge, reverse, pivot, front, open: false, progress: 0, hit: null };
+  const door = { title, hinge, reverse, maxAngle, pivot, front, open: false, progress: 0, hit: null };
   pivot.userData.door = door;
   pivot.userData.title = title;
   doors.push(door);
@@ -569,7 +617,7 @@ function makeDoor({ title, hinge, reverse = false, x, y, front, width, height, t
 }
 
 function poseDoor(door, progress) {
-  const angle = progress * Math.PI / 2 * (door.reverse ? -1 : 1);
+  const angle = progress * door.maxAngle * (door.reverse ? -1 : 1);
   if (door.hinge === 'left') door.pivot.rotation.y = -angle;
   if (door.hinge === 'right') door.pivot.rotation.y = angle;
   if (door.hinge === 'down') door.pivot.rotation.x = angle;
